@@ -1,10 +1,12 @@
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------
- * Pongbot firmware: pan/tilt steppers, a ball turret driven by the slider stepper and two DC motors on a PCA9685.
+ * Pongbot firmware: pan/tilt steppers, a ball turret driven by the slider stepper, a ball switch and two DC motors on a PCA9685.
  *
  * - Pan and tilt run at 1/8 step (precision). The step mode can be changed with the 'm' command.
- * - The slider stepper runs at full step (maximum torque per step) and turns the ball turret one ball at a time ('x' command).
- * - The automatic pan sweep ('p' command) and the turret take turns: the turret only advances while pan and tilt are still,
- *   and a queued sweep move waits until the turret has finished its advance and its pause.
+ * - The slider stepper runs at full step (maximum torque per step) and turns the ball turret. For each ball it turns until the ball switch
+ *   reports the ball fired, stops for a while, then turns again.
+ * - 'x' feeds balls at the current pan position with a fixed stop time. A ball program ('p', e.g. p353-2) fires a number of balls at the
+ *   left, center and right pan positions at a set rate: the turret's stop time after each ball is worked out from that rate.
+ * - The turret and pan/tilt take turns, because they share the drivers' step-mode pins (see "Shared micro-step pins").
  *
  * See panTiltMount.h for the pin map, the mechanical constants and the list of serial commands.
  *--------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -58,7 +60,7 @@ static const Settings DEFAULT_SETTINGS = {
     DEFAULT_PAN_TILT_STEP_MODE, //panTiltStepMode
     2000.0, //panMaxSpeed
     2000.0, //tiltMaxSpeed
-    100.0, //sliderMaxSpeed: about the speed of the old DC turret motor (one turn in 5.7 s)
+    100.0, //sliderMaxSpeed: one turret turn in 5.8 s, like the old DC turret motor. Low enough for close to full motor torque.
     0, //invertPan
     0, //invertTilt
     0 //invertSlider
@@ -76,47 +78,52 @@ static float pan_steps_per_degree = 0; //Depend on the pan/tilt step mode, set b
 static float tilt_steps_per_degree = 0;
 
 static const float SLIDER_STEPS_PER_MILLIMETRE = (STEPPER_STEPS_PER_REV * SLIDER_STEP_MODE * SLIDER_GEAR_RATIO) / (PI * SLIDER_WHEEL_DIAMETER_MM);
-static const float SLIDER_STEPS_PER_BALL = SLIDER_STEPS_PER_MILLIMETRE * BALL_ADVANCE_MM; //Not a whole number: see nextBallSteps()
 
 //Shared micro-step pins
 static bool slider_owns_step_mode_pins = false;
 
-//Ball feeder (turret on the slider stepper)
-#define MAX_FEEDER_PAUSE_MS 30000L
+//Ball switch
+#define BALL_SWITCH_RELEASE_MS 20 //After a press, the switch must read released this long before the next press counts
 
-static bool feeder_enabled = false;
-static bool feeder_first_ball_pending = false; //The first ball after 'x' goes without the pause
-static bool feeder_moving = false; //The slider is advancing a ball
-static bool feeder_cycle_in_progress = false; //Advance + pause not finished yet: queued pan sweep moves wait for it
-static unsigned long feeder_pause_ms = 500;
-static unsigned long feeder_pause_start = 0;
-static float feeder_step_remainder = 0; //Fraction of a step carried over to the next ball
+static volatile bool ball_switch_armed = false; //A press now counts as a ball
+static volatile bool ball_switch_event = false; //A ball was reported and hasn't been handled yet
+static bool ball_switch_release_timing = false;
+static unsigned long ball_switch_released_since = 0;
 
-//Automatic pan sweep
-#define PAN_SWEEP_POSITION_STEPS 400L //Left = -400, centre = 0, right = +400 pan steps from home
-#define PAN_AFTER_FEEDER_DELAY_MS 250 //Extra wait between the end of a turret cycle and a sweep move
-#define MAX_PAN_SWEEP_DWELL_S 32767L
+//Ball feeding
+#define MAX_FEED_PAUSE_MS 30000L
+#define MAX_PROGRAM_SECONDS_PER_BALL 60.0
+#define PAN_SIDE_STEPS 400L //Pan positions of the ball program: left = -400, center = 0, right = +400 pan steps from home
+#define PAN_AFTER_BALL_DELAY_MS 250 //Wait after the last ball at a side before pan moves to the next side
 
-enum PanSweepState {
-    PAN_SWEEP_IDLE,
-    PAN_SWEEP_ARRIVE_POSITION,
-    PAN_SWEEP_WAIT_POSITION
+enum FeedMode {
+    FEED_OFF,
+    FEED_CONTINUOUS, //'x': balls at the current pan position, fixed stop time
+    FEED_PROGRAM //Ball program: a number of balls at each side, one ball every program_period_ms
 };
 
-static bool pan_sweep_enabled = false;
-static PanSweepState pan_sweep_state = PAN_SWEEP_IDLE;
-static unsigned long pan_sweep_dwell_ms = 3000;
-static unsigned long pan_sweep_timer = 0;
-static bool pan_sweep_position_enabled[3] = {false, false, false}; //Index 0 = left, 1 = centre, 2 = right
-static uint8_t pan_sweep_route[3];
-static uint8_t pan_sweep_route_count = 0;
-static int8_t pan_sweep_route_index = 0;
-static int8_t pan_sweep_direction = 1;
+enum FeedState {
+    FEED_WAITING, //Turret stopped until feed_next_search_ms
+    FEED_SEARCHING, //Turret turning until the ball switch reports a ball
+    FEED_PAN_DELAY, //Ball program: waiting PAN_AFTER_BALL_DELAY_MS before moving to the next side
+    FEED_PAN_MOVING //Ball program: pan moving to the next side
+};
 
-static bool pan_sweep_move_pending = false; //A sweep move is waiting for the turret
-static bool pan_sweep_delay_started = false;
-static unsigned long pan_sweep_delay_start = 0;
-static long pan_sweep_pending_target = 0; //Absolute pan position of the queued move
+static FeedMode feed_mode = FEED_OFF;
+static FeedState feed_state = FEED_WAITING;
+static unsigned long feed_pause_ms = 500; //'x': turret stop after each ball
+static unsigned long feed_next_search_ms = 0; //When the turret may start turning for the next ball
+static unsigned long feed_search_start_ms = 0;
+static unsigned long feed_last_ball_ms = 0;
+static float feed_move_ms = 0; //Average time the turret turns for one ball, updated after every ball
+static float feed_move_speed = 0; //Turret speed feed_move_ms belongs to
+static bool feed_first_ball = false; //The turret may have stopped anywhere before the first ball, so that one isn't averaged in
+static unsigned long balls_fired = 0; //Since feeding started
+
+static uint8_t program_counts[3] = {0, 0, 0}; //Balls at the left, center and right
+static unsigned long program_period_ms = 2000;
+static uint8_t program_side = 0; //0 = left, 1 = center, 2 = right
+static uint8_t program_side_balls = 0; //Balls fired at the current side in this round
 
 //Serial command reader
 #define SERIAL_COMMAND_WINDOW_MS 20 //A command ends at '\n' / '\r' or this long after its first byte
@@ -162,7 +169,7 @@ static float sliderStepsToMillimetres(float steps){
 /*                                                                                                                                                        */
 /* MS1..MS3 go to all three A4988 drivers, so the drivers can't be set to different step modes at the same time. The pins are shared out instead:         */
 /*  - pan and tilt own them by default, set to settings.panTiltStepMode (1/8);                                                                            */
-/*  - the slider borrows them, set to SLIDER_STEP_MODE (full step), for the length of each turret move.                                                   */
+/*  - the slider borrows them, set to SLIDER_STEP_MODE (full step), while the turret turns.                                                               */
 /* An A4988 only applies a new MSx value on its next STEP rising edge, so a driver that is not being stepped ignores the change. It is safe as long as    */
 /* pan/tilt are never stepped while the slider has the pins and the slider is never stepped while it doesn't: mainLoopIteration() enforces this.         */
 /* The slider driver only ever steps at full step, so it always sits on a full-step position, which every step mode shares.                              */
@@ -284,155 +291,266 @@ static void stopDcMotors(void){
 }
 
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-/* Ball feeder: the slider stepper turns the turret by one ball, then pauses                                                                             */
+/* Ball switch                                                                                                                                            */
+/*                                                                                                                                                        */
+/* Every ball that is fired presses the switch once. The press is caught by an interrupt, so even a very short press isn't missed. After a press nothing  */
+/* else counts until the switch has read released for BALL_SWITCH_RELEASE_MS, so contact bounce or a ball resting on the switch can't count twice.       */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-//A ball is a fractional number of steps: carry the remainder so the turret never drifts out of line with the balls.
-static long nextBallSteps(void){
-    feeder_step_remainder += SLIDER_STEPS_PER_BALL;
-    long steps = (long)feeder_step_remainder;
-    feeder_step_remainder -= steps;
-    return steps;
+static bool ballSwitchPressed(void){
+#if BALL_SWITCH_ACTIVE_LOW
+    return digitalRead(PIN_BALL_SWITCH) == LOW;
+#else
+    return digitalRead(PIN_BALL_SWITCH) == HIGH;
+#endif
 }
 
-static void startFeeder(unsigned long pauseMs){
-    feeder_pause_ms = pauseMs;
-    if(feeder_enabled) return; //Already feeding: only the pause changes
-    feeder_enabled = true;
-    feeder_first_ball_pending = true;
-}
-
-//A ball that is already moving finishes its advance, so the turret stays lined up. No new cycle starts.
-static void stopFeeder(void){
-    feeder_enabled = false;
-    feeder_first_ball_pending = false;
-    feeder_cycle_in_progress = false;
-}
-
-static void updateFeeder(unsigned long now){
-    if(feeder_moving){
-        if(stepper_slider.isRunning()) return;
-        //Advance finished: hand the pins back to pan/tilt and start the pause
-        feeder_moving = false;
-        feeder_pause_start = now;
-        returnStepModePinsToPanTilt();
-        return;
+static void ballSwitchInterrupt(void){
+    if(ball_switch_armed){
+        ball_switch_armed = false;
+        ball_switch_event = true;
     }
-
-    if(!feeder_enabled) return;
-
-    if(!feeder_first_ball_pending && now - feeder_pause_start < feeder_pause_ms) return;
-
-    feeder_cycle_in_progress = false; //Advance + pause done
-
-    if(pan_sweep_move_pending) return; //Let the queued pan sweep move go first
-    if(!claimStepModePinsForSlider()) return; //Pan or tilt still moving
-
-    stepper_slider.move(nextBallSteps());
-    feeder_moving = true;
-    feeder_cycle_in_progress = true;
-    feeder_first_ball_pending = false;
 }
 
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-/* Automatic pan sweep: bounces between the enabled left/centre/right positions, pausing at each one                                                     */
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-static long panSweepPositionSteps(uint8_t position){
-    return ((long)position - 1L) * PAN_SWEEP_POSITION_STEPS;
-}
-
-static void queuePanSweepMove(long target){
-    pan_sweep_pending_target = target;
-    pan_sweep_move_pending = true;
-    pan_sweep_delay_started = false;
-}
-
-static void cancelPanSweep(void){
-    pan_sweep_enabled = false;
-    pan_sweep_state = PAN_SWEEP_IDLE;
-    pan_sweep_move_pending = false;
-    pan_sweep_delay_started = false;
-}
-
-static void stopPanSweep(void){
-    cancelPanSweep();
-    stepper_pan.stop(); //Decelerate to a stop
-}
-
-static void startPanSweep(const bool positionsEnabled[3], unsigned long dwellMs){
-    pan_sweep_dwell_ms = dwellMs;
-
-    bool sameRoute = pan_sweep_enabled;
-    for(uint8_t i = 0; i < 3; i++){
-        if(pan_sweep_position_enabled[i] != positionsEnabled[i]) sameRoute = false;
-        pan_sweep_position_enabled[i] = positionsEnabled[i];
+//Re-arms the switch once it has been released for BALL_SWITCH_RELEASE_MS
+static void updateBallSwitch(unsigned long now){
+    if(ball_switch_armed) return;
+    if(ballSwitchPressed()){
+        ball_switch_release_timing = false;
     }
-    if(sameRoute) return; //Already sweeping these positions: only the pause changes
-
-    pan_sweep_route_count = 0;
-    for(uint8_t i = 0; i < 3; i++){
-        if(positionsEnabled[i]) pan_sweep_route[pan_sweep_route_count++] = i;
+    else if(!ball_switch_release_timing){
+        ball_switch_release_timing = true;
+        ball_switch_released_since = now;
     }
-    if(pan_sweep_route_count == 0){
-        cancelPanSweep();
-        return;
-    }
-
-    pan_sweep_enabled = true;
-    pan_sweep_state = PAN_SWEEP_IDLE;
-    pan_sweep_route_index = 0;
-    pan_sweep_direction = 1;
-    queuePanSweepMove(panSweepPositionSteps(pan_sweep_route[0]));
-}
-
-static void updatePanSweep(unsigned long now){
-    if(!pan_sweep_enabled) return;
-    if(stepper_pan.isRunning()) return; //Wait for the current move to finish
-
-    if(pan_sweep_move_pending){
-        //Wait for the turret to finish its cycle, then PAN_AFTER_FEEDER_DELAY_MS more
-        if(feeder_cycle_in_progress){
-            pan_sweep_delay_started = false;
-            return;
+    else if(now - ball_switch_released_since >= BALL_SWITCH_RELEASE_MS){
+        ball_switch_release_timing = false;
+        noInterrupts();
+        ball_switch_armed = true;
+        if(ballSwitchPressed()){ //Pressed just as it was re-armed, before the interrupt could count it
+            ball_switch_armed = false;
+            ball_switch_event = true;
         }
-        if(!pan_sweep_delay_started){
-            pan_sweep_delay_start = now;
-            pan_sweep_delay_started = true;
-            return;
-        }
-        if(now - pan_sweep_delay_start < PAN_AFTER_FEEDER_DELAY_MS) return;
+        interrupts();
+    }
+}
 
-        pan_sweep_move_pending = false;
-        pan_sweep_delay_started = false;
-        pan_sweep_state = PAN_SWEEP_ARRIVE_POSITION;
-        stepper_pan.moveTo(pan_sweep_pending_target);
+static bool takeBallSwitchEvent(void){
+    if(!ball_switch_event) return false;
+    ball_switch_event = false;
+    return true;
+}
+
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Turret                                                                                                                                                 */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+//Starts turning the turret towards the next ball, for at most BALL_SEARCH_MAX_MM. Fails while pan or tilt are moving.
+static bool startTurretSearch(unsigned long now){
+    if(!claimStepModePinsForSlider()) return false;
+    ball_switch_event = false; //Ignore anything the switch reported while the turret was stopped
+    stepper_slider.move(lround(sliderMillimetresToSteps(BALL_SEARCH_MAX_MM)));
+    feed_search_start_ms = now;
+    return true;
+}
+
+//Stops the turret at once (at its low speed the motor stops within a step) and hands the step-mode pins back to pan/tilt.
+static void stopTurret(void){
+    stepper_slider.setCurrentPosition(stepper_slider.currentPosition());
+    returnStepModePinsToPanTilt();
+}
+
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Ball feeding                                                                                                                                           */
+/*                                                                                                                                                        */
+/* For each ball the turret turns until the ball switch reports the ball fired, then stops:                                                               */
+/*  - 'x': for the pause given with the command;                                                                                                           */
+/*  - ball program: for the program's time per ball minus the time the turret turns to bring the next ball round, so one ball comes out every            */
+/*    program_period_ms. The turning time is averaged over the last balls.                                                                                 */
+/* The turret only starts turning while pan and tilt are still. If it turns BALL_SEARCH_MAX_MM without a ball, feeding stops.                            */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+static long sidePanSteps(uint8_t side){
+    return ((long)side - 1L) * PAN_SIDE_STEPS;
+}
+
+//Expected time to turn BALL_ADVANCE_MM from standstill (the turret stops at once at the switch). Follows AccelStepper's speed-up:
+//the first step goes straight away, then the step interval shrinks each step until it reaches the turret's maximum speed.
+static float nominalBallMoveMs(void){
+    float minIntervalMs = 1000.0 / sliderMillimetresToSteps(settings.sliderMaxSpeed);
+    float intervalMs = 0.676 * sqrt(2.0 / sliderMillimetresToSteps(SLIDER_ACCELERATION)) * 1000.0;
+    long steps = (long)ceil(sliderMillimetresToSteps(BALL_ADVANCE_MM));
+    float totalMs = 0;
+    for(long n = 1; n < steps; n++){
+        intervalMs -= 2.0 * intervalMs / (4.0 * n + 1.0);
+        if(intervalMs < minIntervalMs) intervalMs = minIntervalMs;
+        totalMs += intervalMs;
+    }
+    return totalMs;
+}
+
+//Starts the turning-time estimate again from nominalBallMoveMs() when the turret speed has changed
+static void resetMoveEstimateIfSpeedChanged(void){
+    if(feed_move_speed != settings.sliderMaxSpeed){
+        feed_move_speed = settings.sliderMaxSpeed;
+        feed_move_ms = nominalBallMoveMs();
+    }
+}
+
+//Turret stop after each ball so that one ball comes out every program_period_ms: 0 if the turret can't keep up
+static unsigned long programStopMs(void){
+    if(feed_move_ms >= program_period_ms) return 0;
+    return (unsigned long)(program_period_ms - feed_move_ms + 0.5);
+}
+
+//Next side with balls after 'side', going left, center, right and back to the left
+static uint8_t nextProgramSide(uint8_t side){
+    for(uint8_t i = 1; i <= 3; i++){
+        uint8_t next = (side + i) % 3;
+        if(program_counts[next] > 0) return next;
+    }
+    return side;
+}
+
+static void stopFeeding(void){
+    if(feed_state == FEED_SEARCHING) stopTurret();
+    feed_mode = FEED_OFF;
+    feed_state = FEED_WAITING;
+}
+
+static void startContinuousFeeding(unsigned long pauseMs){
+    feed_pause_ms = pauseMs;
+    if(feed_mode == FEED_CONTINUOUS) return; //Already feeding: only the pause changes
+    stopFeeding();
+    resetMoveEstimateIfSpeedChanged();
+    balls_fired = 0;
+    feed_first_ball = true;
+    feed_mode = FEED_CONTINUOUS;
+    feed_next_search_ms = millis(); //First ball straight away
+}
+
+static void startBallProgram(const uint8_t counts[3], unsigned long periodMs){
+    program_period_ms = periodMs;
+    if(feed_mode == FEED_PROGRAM && counts[0] == program_counts[0] && counts[1] == program_counts[1] && counts[2] == program_counts[2]){
+        return; //Same balls: only the rate changes, from the next ball
+    }
+    stopFeeding();
+    for(uint8_t i = 0; i < 3; i++){
+        program_counts[i] = counts[i];
+    }
+    program_side = nextProgramSide(2); //First side with balls, from the left
+    program_side_balls = 0;
+    resetMoveEstimateIfSpeedChanged();
+    balls_fired = 0;
+    feed_first_ball = true;
+    feed_mode = FEED_PROGRAM;
+    feed_next_search_ms = millis(); //First ball as soon as pan is in place
+    stepper_pan.moveTo(sidePanSteps(program_side));
+    feed_state = FEED_PAN_MOVING;
+}
+
+static void printSideName(uint8_t side){
+    if(side == 0){
+        printi(F("Left "));
+    }
+    else if(side == 1){
+        printi(F("Center "));
+    }
+    else{
+        printi(F("Right "));
+    }
+}
+
+static void printTurretTiming(unsigned long stopMs){
+    printi(F("Turret per ball: about "), (unsigned long)(feed_move_ms + 0.5), F(" ms turning, "));
+    printi(F(""), stopMs, F(" ms stopped.\n"));
+}
+
+static void printBallProgram(void){
+    printi(F("Ball program: left "), (int)program_counts[0], F(", center "));
+    printi(F(""), (int)program_counts[1], F(", right "));
+    printi(F(""), (int)program_counts[2], F(", "));
+    printi(F(""), program_period_ms / 1000.0f, 2, F(" s per ball.\n"));
+    unsigned long stopMs = programStopMs();
+    printTurretTiming(stopMs);
+    if(stopMs == 0){
+        printi(F("Too fast for the turret: the fastest is about "), feed_move_ms / 1000.0f, 2, F(" s per ball.\n"));
+    }
+}
+
+static void ballFired(unsigned long now){
+    balls_fired++;
+    //Running average of the turning time per ball. A gap of missing balls counts as at most twice the expected time.
+    if(!feed_first_ball){
+        float turnedMs = now - feed_search_start_ms;
+        float limitMs = 2.0 * nominalBallMoveMs();
+        if(turnedMs > limitMs) turnedMs = limitMs;
+        feed_move_ms += (turnedMs - feed_move_ms) * 0.25;
+    }
+    feed_first_ball = false;
+    feed_last_ball_ms = now;
+
+    if(feed_mode == FEED_CONTINUOUS){
+        feed_next_search_ms = now + feed_pause_ms;
+        feed_state = FEED_WAITING;
+        printi(F("Ball fired. Turret stop: "), feed_pause_ms, F(" ms\n"));
         return;
     }
 
-    switch(pan_sweep_state){
-        case PAN_SWEEP_ARRIVE_POSITION:{
-            pan_sweep_timer = now; //Start the pause at this position
-            pan_sweep_state = PAN_SWEEP_WAIT_POSITION;
+    unsigned long stopMs = programStopMs();
+    feed_next_search_ms = now + stopMs;
+    program_side_balls++;
+    printSideName(program_side);
+    printi(F(""), (int)program_side_balls, F("/"));
+    printi(F(""), (int)program_counts[program_side], F(". Turret stop: "));
+    printi(F(""), stopMs, F(" ms\n"));
+
+    if(program_side_balls < program_counts[program_side]){
+        feed_state = FEED_WAITING;
+        return;
+    }
+    //This side is done: go on to the next side with balls
+    program_side_balls = 0;
+    uint8_t next = nextProgramSide(program_side);
+    if(next == program_side){ //Only one side has balls: stay there
+        feed_state = FEED_WAITING;
+        return;
+    }
+    program_side = next;
+    feed_state = FEED_PAN_DELAY;
+}
+
+static void updateFeeding(unsigned long now){
+    if(feed_mode == FEED_OFF) return;
+
+    switch(feed_state){
+        case FEED_PAN_DELAY:{
+            if(now - feed_last_ball_ms < PAN_AFTER_BALL_DELAY_MS) return;
+            stepper_pan.moveTo(sidePanSteps(program_side));
+            feed_state = FEED_PAN_MOVING;
         }
         break;
-        case PAN_SWEEP_WAIT_POSITION:{
-            if(now - pan_sweep_timer < pan_sweep_dwell_ms) return;
-            if(pan_sweep_route_count <= 1){ //Only one position: stay there
-                pan_sweep_timer = now;
-                return;
-            }
-            //Turn around at either end of the route
-            int8_t next = pan_sweep_route_index + pan_sweep_direction;
-            if(next < 0 || next >= pan_sweep_route_count){
-                pan_sweep_direction = -pan_sweep_direction;
-                next = pan_sweep_route_index + pan_sweep_direction;
-            }
-            pan_sweep_route_index = next;
-            queuePanSweepMove(panSweepPositionSteps(pan_sweep_route[pan_sweep_route_index]));
+        case FEED_PAN_MOVING:{
+            if(stepper_pan.isRunning()) return;
+            feed_state = FEED_WAITING;
         }
         break;
-        case PAN_SWEEP_IDLE:
+        case FEED_WAITING:{
+            if((long)(now - feed_next_search_ms) < 0) return; //Turret still stopped
+            if(startTurretSearch(now)){ //Fails while pan or tilt are moving
+                feed_state = FEED_SEARCHING;
+            }
+        }
+        break;
+        case FEED_SEARCHING:{
+            if(takeBallSwitchEvent()){
+                stopTurret();
+                ballFired(now);
+            }
+            else if(!stepper_slider.isRunning()){ //Turned BALL_SEARCH_MAX_MM without a ball
+                stopFeeding();
+                printi(F("No ball reached the switch: feeding stopped.\n"));
+            }
+        }
         break;
     }
 }
@@ -520,6 +638,28 @@ static void printSettings(const Settings &s){
     printi(F("Slider invert: "), (int)s.invertSlider);
 }
 
+static void printFeedingStatus(void){
+    if(feed_mode == FEED_OFF){
+        printi(F("Feeding: off\n"));
+        printi(F("Turret per ball: about "), (unsigned long)(feed_move_ms + 0.5), F(" ms turning.\n"));
+    }
+    else if(feed_mode == FEED_CONTINUOUS){
+        printi(F("Feeding: x\n"));
+        printTurretTiming(feed_pause_ms);
+    }
+    else{
+        printi(F("Feeding: ball program\n"));
+        printBallProgram();
+    }
+    printi(F("Balls fired: "), balls_fired);
+    if(ballSwitchPressed()){
+        printi(F("Ball switch: pressed\n"));
+    }
+    else{
+        printi(F("Ball switch: released\n"));
+    }
+}
+
 static void debugReport(void){
     printi(F("---Status---\n"));
     printi(F("Enable state: "), (int)enable_state);
@@ -534,11 +674,7 @@ static void debugReport(void){
     printi(F("Pan max speed: "), panStepsToDegrees(stepper_pan.maxSpeed()), 3, F("º/s\n"));
     printi(F("Tilt max speed: "), tiltStepsToDegrees(stepper_tilt.maxSpeed()), 3, F("º/s\n"));
     printi(F("Slider max speed: "), sliderStepsToMillimetres(stepper_slider.maxSpeed()), 3, F("mm/s\n"));
-    printi(F("Slider steps per ball: "), SLIDER_STEPS_PER_BALL, 3, F("\n"));
-    printi(F("Ball feeder on: "), (int)feeder_enabled);
-    printi(F("Ball feeder pause: "), feeder_pause_ms, F("ms\n"));
-    printi(F("Pan sweep on: "), (int)pan_sweep_enabled);
-    printi(F("Pan sweep pause: "), pan_sweep_dwell_ms, F("ms\n"));
+    printFeedingStatus();
     printi(F("Version: "));
     printi(F(VERSION_NUMBER));
     printi(F("\n"));
@@ -559,54 +695,82 @@ static void debugReport(void){
 
 static void handleFeederCommand(long pauseMs){
     if(pauseMs <= 0){
-        stopFeeder();
+        stopFeeding();
         printi(F("Slider stopped.\n"));
         return;
     }
-    if(pauseMs > MAX_FEEDER_PAUSE_MS) pauseMs = MAX_FEEDER_PAUSE_MS;
-    startFeeder((unsigned long)pauseMs);
+    if(pauseMs > MAX_FEED_PAUSE_MS) pauseMs = MAX_FEED_PAUSE_MS;
+    startContinuousFeeding((unsigned long)pauseMs);
     printi(F("Slider pause: "), (unsigned long)pauseMs, F(" ms\n"));
 }
 
-//Sweep format: three position flags (left, centre, right: '0' = stop there, 'x' = skip it) then the pause in seconds, e.g. "0x05".
-static bool parsePanSweep(const char *value, bool positionsEnabled[3], long *dwellSeconds){
+static bool isDigit(char c){
+    return c >= '0' && c <= '9';
+}
+
+//Whole number with an optional sign, e.g. "400" or "-400"
+static bool isInteger(const char *value){
+    if(*value == '-' || *value == '+') value++;
+    if(*value == '\0') return false;
+    for(; *value != '\0'; value++){
+        if(!isDigit(*value)) return false;
+    }
+    return true;
+}
+
+//Ball program format: three digits (balls at the left, center and right) then '-' and the time per ball in seconds, e.g. "353-2" or "132-1.5".
+static bool parseBallProgram(const char *value, uint8_t counts[3], float *secondsPerBall){
     size_t length = strlen(value);
-    if(length < 4) return false;
+    if(length < 5 || value[3] != '-') return false;
     for(uint8_t i = 0; i < 3; i++){
-        if(value[i] != '0' && value[i] != 'x') return false;
-        positionsEnabled[i] = (value[i] == '0');
+        if(!isDigit(value[i])) return false;
+        counts[i] = value[i] - '0';
     }
-    for(size_t i = 3; i < length; i++){
-        if(value[i] < '0' || value[i] > '9') return false;
+    bool digit = false;
+    bool point = false;
+    for(size_t i = 4; i < length; i++){
+        if(isDigit(value[i])){
+            digit = true;
+        }
+        else if(value[i] == '.' && !point){
+            point = true;
+        }
+        else{
+            return false;
+        }
     }
-    *dwellSeconds = atol(&value[3]);
+    if(!digit) return false;
+    *secondsPerBall = atof(&value[4]);
     return true;
 }
 
 static void handlePanCommand(const char *value){
     if(strcmp(value, "0") == 0){
-        stopPanSweep();
-        printi(F("Pan sweep stopped.\n"));
+        if(feed_mode == FEED_PROGRAM) stopFeeding();
+        stepper_pan.stop(); //Decelerate to a stop
+        printi(F("Ball program stopped.\n"));
         return;
     }
 
-    bool positionsEnabled[3];
-    long dwellSeconds = 0;
-    if(parsePanSweep(value, positionsEnabled, &dwellSeconds)){
-        if(dwellSeconds > 0 && (positionsEnabled[0] || positionsEnabled[1] || positionsEnabled[2])){
-            if(dwellSeconds > MAX_PAN_SWEEP_DWELL_S) dwellSeconds = MAX_PAN_SWEEP_DWELL_S;
-            startPanSweep(positionsEnabled, (unsigned long)dwellSeconds * 1000UL);
-            printi(F("Pan sweep configured. Pause: "), dwellSeconds, F(" seconds.\n"));
+    uint8_t counts[3];
+    float secondsPerBall = 0;
+    if(parseBallProgram(value, counts, &secondsPerBall)){
+        if(counts[0] + counts[1] + counts[2] == 0 || secondsPerBall <= 0 || secondsPerBall > MAX_PROGRAM_SECONDS_PER_BALL){
+            printi(F("Invalid ball program.\n"));
+            return;
         }
-        else{
-            printi(F("Invalid pan sweep command.\n"));
-        }
+        startBallProgram(counts, (unsigned long)(secondsPerBall * 1000.0 + 0.5));
+        printBallProgram();
         return;
     }
 
-    //Manual relative move (p400, p-400): cancels the automatic sweep
+    if(!isInteger(value)){
+        printi(F("Invalid pan command.\n"));
+        return;
+    }
+    //Manual relative move (p400, p-400): ends a ball program
     long steps = atol(value);
-    cancelPanSweep();
+    if(feed_mode == FEED_PROGRAM) stopFeeding();
     panMoveSteps(steps);
     printi(F("Manual pan movement: "), steps, F(" steps\n"));
 }
@@ -639,8 +803,8 @@ static void handleCommand(char instruction, const char *value){
         case INSTRUCTION_SET_HOME:{
             stepper_pan.setCurrentPosition(0);
             stepper_tilt.setCurrentPosition(0);
-            if(!feeder_moving){
-                stepper_slider.setCurrentPosition(0); //Never cut a turret move short
+            if(feed_state != FEED_SEARCHING){
+                stepper_slider.setCurrentPosition(0); //Never interrupt the turret while it is turning
             }
         }
         break;
@@ -678,6 +842,7 @@ static void handleCommand(char instruction, const char *value){
             if(isValidSpeed(valueFloat)){
                 settings.sliderMaxSpeed = valueFloat;
                 stepper_slider.setMaxSpeed(sliderMillimetresToSteps(valueFloat));
+                resetMoveEstimateIfSpeedChanged();
                 printi(F("Max slider speed: "), valueFloat, 1, F(" mm/s.\n"));
             }
             else{
@@ -767,16 +932,23 @@ void initPanTilt(void){
     pinMode(PIN_ENABLE, OUTPUT);
     pinMode(PIN_PAN_HALL, INPUT_PULLUP);
     pinMode(PIN_TILT_HALL, INPUT_PULLUP);
-    pinMode(PIN_SLIDER_HALL, INPUT_PULLUP);
     pinMode(PIN_SHUTTER_TRIGGER, OUTPUT);
     digitalWrite(PIN_SHUTTER_TRIGGER, LOW);
+#if BALL_SWITCH_ACTIVE_LOW
+    pinMode(PIN_BALL_SWITCH, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, FALLING);
+#else
+    pinMode(PIN_BALL_SWITCH, INPUT);
+    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, RISING);
+#endif
 
     loadSettings();
 
-    writeStepModePins(settings.panTiltStepMode); //Pan/tilt own the shared pins whenever the slider isn't moving
+    writeStepModePins(settings.panTiltStepMode); //Pan/tilt own the shared pins whenever the turret isn't turning
     applyPanTiltScaling();
     stepper_slider.setMaxSpeed(sliderMillimetresToSteps(settings.sliderMaxSpeed));
     stepper_slider.setAcceleration(sliderMillimetresToSteps(SLIDER_ACCELERATION));
+    resetMoveEstimateIfSpeedChanged();
     setPanInverted(settings.invertPan);
     setTiltInverted(settings.invertTilt);
     setSliderInverted(settings.invertSlider);
@@ -804,8 +976,8 @@ void mainLoopIteration(void){
         stepper_tilt.run();
     }
 
-    updatePanSweep(now);
-    updateFeeder(now);
+    updateBallSwitch(now);
+    updateFeeding(now);
 }
 
 void mainLoop(void){

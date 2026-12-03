@@ -3,15 +3,17 @@
 Arduino Nano firmware for pongbot. It drives:
 
 - a **pan/tilt head** on two stepper motors,
-- a **ball turret** on a third stepper motor (the board's "slider" output), which advances one ball at a time,
+- a **ball turret** on a third stepper motor (the board's "slider" output). For each ball it turns until a **ball switch** reports the ball fired, then stops for a while,
 - **two DC motors** through a PCA9685 PWM board.
+
+A **ball program** such as `p353-2` fires 3 balls to the left, 5 to the center and 3 to the right, one ball every 2 seconds.
 
 You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module.
 
 - [Hardware](#hardware)
 - [Building and uploading](#building-and-uploading)
 - [Serial commands](#serial-commands)
-- [How feeding and the pan sweep share time](#how-feeding-and-the-pan-sweep-share-time)
+- [How feeding works](#how-feeding-works)
 - [Step modes](#step-modes)
 - [Settings saved in EEPROM](#settings-saved-in-eeprom)
 - [Settings in the code](#settings-in-the-code)
@@ -27,9 +29,12 @@ You control it with short text commands over serial at 9600 baud, through USB or
 | Turret ("slider") stepper: STEP / DIR | D8 / D7 |
 | Enable for all three stepper drivers (LOW = on) | D12 |
 | Step mode MS1 / MS2 / MS3, shared by all three drivers | D11 / D10 / D9 |
+| Ball switch | D2 |
 | PCA9685 PWM board (I2C address 0x40): SDA / SCL | A4 / A5 |
 
-The stepper drivers are A4988s and the motors are 200 steps per turn (1.8° per step). The board's Hall sensor and camera shutter pins aren't used.
+The stepper drivers are A4988s and the motors are 200 steps per turn (1.8° per step). The board's other Hall sensor pins and its camera shutter pin aren't used.
+
+**Ball switch.** Each ball that is fired must press the switch once. Wire a normally open switch between D2 and GND: the firmware turns on D2's internal pull-up, so D2 reads LOW while the switch is pressed. D2 is the slider Hall sensor input on the original board. If you use a sensor module that outputs HIGH when pressed, set `BALL_SWITCH_ACTIVE_LOW` to 0 in `panTiltMount.h`. The switch has to be on D2: the firmware catches presses with an interrupt, and D2 is the Nano's only free interrupt pin.
 
 The DC motors are driven from PCA9685 channels at 1 kHz:
 
@@ -59,7 +64,7 @@ The first boot after uploading saves the default settings to EEPROM.
 
 ## Serial commands
 
-Use 9600 baud. Each command is one letter followed by an optional number, for example `p400` or `x1500`.
+Use 9600 baud. Each command is one letter followed by an optional value, for example `p400` or `x1500`.
 
 - Letters are case-sensitive: `s` and `S` are different commands.
 - End each command with a line ending (newline, carriage return or both), or wait at least 20 ms before sending the next one. Without a line ending, a command ends 20 ms after its first character, and anything sent sooner gets joined onto it.
@@ -70,11 +75,11 @@ Use 9600 baud. Each command is one letter followed by an optional number, for ex
 
 | Command | What it does |
 |---|---|
-| `x<ms>` | Start feeding balls, pausing `<ms>` milliseconds between balls |
-| `x0` | Stop feeding balls |
+| `p<L><C><R>-<seconds>` | Ball program: balls at the left, center and right, one ball every `<seconds>` |
 | `p<steps>` | Move pan by a number of steps |
-| `p<L><C><R><seconds>` | Start the automatic pan sweep |
-| `p0` | Stop the automatic pan sweep |
+| `p0` | Stop the ball program |
+| `x<ms>` | Feed balls at the current pan position, stopping the turret `<ms>` after each ball |
+| `x0` | Stop all feeding |
 | `t<steps>` | Move tilt by a number of steps |
 | `h` | Make the current position home |
 | `e` | Turn the stepper drivers off, or back on |
@@ -93,56 +98,97 @@ Use 9600 baud. Each command is one letter followed by an optional number, for ex
 Example session:
 
 ```
-b3000     DC motor 1 at about 73 %
-B3000     DC motor 2 at about 73 %
-x1500     feed a ball, pause 1.5 s, repeat
-p00005    sweep left, centre and right, 5 s at each
-x0        stop feeding
-p0        stop the sweep
-b0        DC motor 1 off
-B0        DC motor 2 off
+b3000      DC motor 1 at about 73 %
+B3000      DC motor 2 at about 73 %
+p353-2     3 balls left, 5 center, 3 right, one ball every 2 s, repeating
+p353-1.5   same balls, one every 1.5 s
+p0         stop the program
+b0         DC motor 1 off
+B0         DC motor 2 off
 ```
 
-### Ball turret: `x`
+### Ball program: `p<L><C><R>-<seconds>`
 
-**`x<ms>`** starts feeding. The turret advances by one ball, waits `<ms>` milliseconds, and repeats. The first ball goes straight away.
+**`p353-2`** fires 3 balls at the left, then 5 at the center, then 3 at the right, one ball every 2 seconds. Then it starts again from the left. It keeps going until you send `p0`, `x0` or a manual pan move, or until the turret runs out of balls.
 
-- The pause can be 1 to 30000 ms. Larger values are capped at 30000.
-- Sending `x` again while feeding only changes the pause.
-- An advance takes about 0.43 s with the default speed, so `x1500` feeds a ball roughly every 1.9 s. The turret also waits while pan or tilt are moving (see [How feeding and the pan sweep share time](#how-feeding-and-the-pan-sweep-share-time)).
-- Reply: `Slider pause: 1500 ms`
-
-**`x0`** stops feeding. A ball that's already moving finishes its advance, so the turret stays lined up with the balls. Reply: `Slider stopped.`
-
-With the default settings, one ball is 40 mm at the rim of the 185 mm turret: 13.77 full steps, or about 24.8° of turret rotation. That isn't a whole number of steps, so each advance is 13 or 14 steps and the leftover fraction is carried over to the next ball. The turret never drifts out of line with the balls.
-
-### Pan: `p`
-
-The value after `p` is read in one of three ways.
-
-**`p<steps>`: manual move.** Moves pan by `<steps>`, counted from where it's already heading. Negative values move the other way. A manual move cancels the automatic sweep. At 1/8 step, one step is about 0.027°, so `p400` is about 10.6°. Reply: `Manual pan movement: 400 steps`
-
-**`p<L><C><R><seconds>`: automatic sweep.** The first three characters choose the positions to stop at, in the order left, centre, right: `0` means stop there and `x` means skip it. The rest is the pause at each position, in seconds (1 to 32767).
+- The three digits are the number of balls at the left, center and right, 0 to 9 each. A 0 skips that side: `p303-2` alternates between left and right.
+- The number after `-` is the time per ball in seconds, up to 60. Decimals work: `p132-1.5`.
+- The `-<seconds>` part is required. Without it, `p353` is a manual pan move of 353 steps.
+- Pan moves to the next side 250 ms after the last ball at a side has been fired. The turret waits for pan to arrive.
+- Sending the same three digits with a different time per ball changes the rate from the next ball, without starting over. Different digits start a new program from the left.
+- Every ball is counted by the ball switch, so a side gets exactly its number of balls.
 
 | Position | Pan steps from home | Angle at 1/8 step |
 |---|---|---|
 | Left | −400 | about −10.6° |
-| Centre | 0 | 0° |
+| Center | 0 | 0° |
 | Right | +400 | about +10.6° |
 
-Pan bounces between the chosen positions (left, centre, right, centre, left, …) and pauses at each one. With only one position chosen, it goes there and stays.
+Replies, with the default turret speed:
 
-| Example | Result |
-|---|---|
-| `p00005` | Left, centre and right, 5 s at each |
-| `p0x010` | Left and right only, 10 s at each |
-| `px0x03` | Go to the centre and stay |
+```
+Ball program: left 3, center 5, right 3, 2.00 s per ball.
+Turret per ball: about 391 ms turning, 1609 ms stopped.
+Left 1/3. Turret stop: 1609 ms
+Left 2/3. Turret stop: 1610 ms
+Left 3/3. Turret stop: 1610 ms
+Center 1/5. Turret stop: 1610 ms
+...
+```
 
-- Sending the same positions with a different pause only changes the pause. Different positions restart the sweep from the leftmost chosen position.
-- Reply: `Pan sweep configured. Pause: 5 seconds.`, or `Invalid pan sweep command.` if all three positions are skipped or the pause is 0.
-- A value only counts as a sweep if its first three characters are all `0` or `x` and at least one digit follows. Anything else is a manual move, so to move 10 steps send `p10`: `p00010` would start a sweep.
+`Invalid ball program.` means all three digits were 0, or the time per ball wasn't more than 0 and at most 60 seconds.
 
-**`p0`: stop the sweep.** Pan slows down and stops. Reply: `Pan sweep stopped.`
+### Time per ball and turret speed
+
+Each ball takes the time the turret turns until the switch is pressed, plus the time it then stays stopped:
+
+**time per ball = turning time + stop time**
+
+The turret turns at a fixed speed, so the firmware sets the rate with the stop time. After every ball it works out:
+
+**stop time = time per ball − turning time**
+
+For the turning time it starts from a calculated value (391 ms at the default turret speed) and then uses the average of the real turning times it measures, so it adapts to your turret. If the time per ball is shorter than the turning time, the turret doesn't stop at all, and the program reply adds `Too fast for the turret: the fastest is about 0.39 s per ball.`
+
+At fast rates, moving to another side takes longer than the stop time (the 250 ms wait plus the pan move), so the first ball at the new side comes a little late. In the simulation it was about 0.15 s late at 1 s per ball, and on time at 1.5 s per ball or more.
+
+The turret speed is the `X` setting. These numbers are calculated by the firmware for a 40 mm gap between balls:
+
+| Turret speed (`X`) | Turret turns per second | Turning per ball | Fastest rate | Stop at 2 s per ball |
+|---|---|---|---|---|
+| 50 mm/s | 0.09 | 756 ms | 79 balls/min | 1244 ms |
+| 75 mm/s | 0.13 | 505 ms | 119 balls/min | 1495 ms |
+| **100 mm/s (default)** | 0.17 | 391 ms | 154 balls/min | 1609 ms |
+| 150 mm/s | 0.26 | 296 ms | 202 balls/min | 1704 ms |
+| 200 mm/s | 0.34 | 270 ms | 222 balls/min | 1730 ms |
+
+The default of 100 mm/s is a good balance. A stepper's torque only drops at speeds well above 34 steps per second, so turning slower wouldn't give the turret more torque, it would only lower the fastest rate. Turning faster barely helps either: each ball is a short move that's mostly spent speeding up, so doubling the speed only saves about 0.12 s per ball.
+
+### Feeding at one position: `x`
+
+**`x<ms>`** feeds balls at the current pan position. The turret turns until the switch reports a ball, stops for `<ms>` milliseconds, and repeats. The first ball goes straight away.
+
+- The pause can be 1 to 30000 ms. Larger values are capped at 30000.
+- Sending `x` again while feeding only changes the pause.
+- `x` ends a running ball program.
+- Each ball also takes the turning time, about 0.4 s at the default speed, so `x1500` fires a ball roughly every 1.9 s.
+- Replies: `Slider pause: 1500 ms`, then `Ball fired. Turret stop: 1500 ms` after each ball.
+
+**`x0`** stops all feeding, including a ball program. The turret stops at once. Reply: `Slider stopped.`
+
+### When no ball reaches the switch
+
+If the turret turns 120 mm at its rim (about 3 balls' worth) without the switch being pressed, feeding stops and it prints `No ball reached the switch: feeding stopped.`
+
+That's what happens when the turret is empty. It also happens if the switch isn't connected or isn't pressed by the balls, and then up to about 3 balls can come out before it stops. `R` shows whether the switch reads `pressed` or `released` right now, which helps when checking the wiring.
+
+### Pan: `p<steps>` and `p0`
+
+**`p<steps>`** moves pan by `<steps>`, counted from where it's already heading. Negative values move the other way. It ends a running ball program. At 1/8 step, one step is about 0.027°, so `p400` is about 10.6°. Reply: `Manual pan movement: 400 steps`
+
+**`p0`** stops the ball program. The turret stops at once and pan slows down and stops. Reply: `Ball program stopped.`
+
+Any other `p` value is rejected with `Invalid pan command.`
 
 ### Tilt: `t`
 
@@ -150,7 +196,7 @@ Pan bounces between the chosen positions (left, centre, right, centre, left, …
 
 ### Home, drivers and step mode: `h`, `e`, `m`
 
-**`h`** makes the current position home (0) for pan and tilt, and for the turret unless it's in the middle of an advance. Sweep positions are measured from pan's home. At power-on, home is wherever the motors happen to be. No reply.
+**`h`** makes the current position home (0) for pan and tilt, and for the turret unless it's turning. Ball program positions are measured from pan's home. At power-on, home is wherever the motors happen to be. No reply.
 
 **`e`** turns all three stepper drivers off, or back on. Replies: `Motors disabled.` and `Motors enabled.` While the drivers are off, the motors can be turned by hand without the firmware noticing, and any moves you send are counted but not made. Send `h` after turning them back on if anything moved.
 
@@ -158,7 +204,7 @@ Pan bounces between the chosen positions (left, centre, right, centre, left, …
 
 - Pan and tilt positions are converted, so their angles stay the same. Speeds in °/s stay the same too.
 - It cancels any pan or tilt move in progress, so send it while they're still.
-- `p` and `t` values are counted in steps of the current mode, and so are the sweep positions (±400). At 1/16 step, `p400` and the sweep cover half the angle they do at 1/8.
+- `p` and `t` values are counted in steps of the current mode, and so are the ball program positions (±400). At 1/16 step, `p400` and the program's sides cover half the angle they do at 1/8.
 - An invalid mode is rejected: `Invalid step mode... Enter a 1, 2, 4, 8, 16 for corresponding step mode.`
 
 ### Speeds and directions: `s`, `S`, `X`, `i`, `I`, `j`
@@ -171,7 +217,7 @@ Pan bounces between the chosen positions (left, centre, right, centre, left, …
 
 - Speeds must be above 0 and below 100000. Other values are rejected with `Invalid pan speed.`, `Invalid tilt speed.` or `Invalid slider speed.`
 - The pan and tilt default of 2000 °/s means "as fast as possible". The Nano can make about 4000 steps per second (AccelStepper's documented limit on a 16 MHz board), which is roughly 100 °/s for pan or 300 °/s for tilt at 1/8 step.
-- The turret default of 100 mm/s is one turn in about 5.8 s, close to the speed of the old DC turret motor. A stepper has the most torque at low speed, so raise `X` gradually if you want faster advances.
+- For the turret speed, see [Time per ball and turret speed](#time-per-ball-and-turret-speed).
 
 | Command | Sets | Reply |
 |---|---|---|
@@ -194,7 +240,7 @@ Speeds and directions take effect straight away. Send `U` to keep them after a r
 
 **`U`** saves the settings to EEPROM (see [Settings saved in EEPROM](#settings-saved-in-eeprom)). Reply: `Saved to EEPROM.`
 
-**`R`** prints a status report. The motors pause while it prints (about half a second), so send it when nothing is moving. This is the report right after power-on with the default settings:
+**`R`** prints a status report. The motors pause while it prints (about a second), so send it when nothing is moving. This is the report right after power-on with the default settings:
 
 ```
 ---Status---
@@ -210,12 +256,11 @@ Slider max steps/s: 34.412
 Pan max speed: 2000.000º/s
 Tilt max speed: 2000.000º/s
 Slider max speed: 100.000mm/s
-Slider steps per ball: 13.765
-Ball feeder on: 0
-Ball feeder pause: 500ms
-Pan sweep on: 0
-Pan sweep pause: 3000ms
-Version: 3.3.0
+Feeding: off
+Turret per ball: about 391 ms turning.
+Balls fired: 0
+Ball switch: released
+Version: 3.4.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -227,30 +272,32 @@ Slider invert: 0
 -------
 ```
 
-The part above `---EEPROM---` is the live state. The part below it is what's saved in EEPROM, or `No valid saved settings.`
+The part above `---EEPROM---` is the live state. While feeding, it also shows the ball program and the current stop time, and "Balls fired" counts the balls since feeding started. The part below `---EEPROM---` is what's saved in EEPROM, or `No valid saved settings.`
 
 ### Old joystick packet
 
 A byte with the value 4 followed by 6 more bytes is the speed packet from the original pan/tilt app. It's read and ignored.
 
-## How feeding and the pan sweep share time
+## How feeding works
 
-The turret feeds in cycles: advance one ball, then pause for the `x` time. The turret and pan/tilt take turns:
+For each ball, the turret:
 
-1. The turret only starts an advance when pan and tilt are still and no sweep move is waiting.
-2. When the sweep's pause at a position ends, the move to the next position waits for the turret's current cycle (advance and pause) to finish, then waits 250 ms more.
-3. Pan moves. The turret starts the next ball once pan has stopped.
+1. waits until its stop time is over and pan and tilt are still,
+2. turns at its set speed until the ball switch is pressed (the ball has been fired),
+3. stops at once.
 
-So pan never moves while a ball is being advanced, and a long `x` pause also slows down the sweep. Manual `p` and `t` commands don't wait for the pause. They only wait for an advance that's already under way, which takes about 0.4 s at the default turret speed.
+In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position.
+
+The turret and pan/tilt never move at the same time (see [Step modes](#step-modes)). A `t` command sent while the turret is turning starts once the ball has been fired, normally within about 0.4 s at the default speed. The same goes for a `p` move during `x` feeding. A `p` move during a ball program ends the program and stops the turret at once.
 
 ## Step modes
 
-The pan and tilt motors use 1/8 step for precision. The turret uses full step, where each step is a strong 1.8° pull, which is better for pushing balls.
+The pan and tilt motors use 1/8 step for precision. The turret uses full step, where each step is a strong 1.8° pull, which suits pushing balls.
 
 The step-mode pins (MS1 to MS3) are wired to all three A4988 drivers together, so the drivers can't each have a different mode at once. The firmware shares the pins:
 
 - Normally the pins are set to the pan/tilt mode (1/8).
-- For each ball, the turret switches the pins to full step, makes its advance, then switches them back.
+- For each ball, the turret switches the pins to full step, turns until the ball is fired, then switches them back.
 
 An A4988 only applies a new step mode on its next step pulse, and pan and tilt are never sent a pulse while the pins are at full step, so they aren't affected. This is why the turret and pan/tilt never move at the same time.
 
@@ -270,7 +317,7 @@ The most torque a stepper can give is still set by its driver's current limit (t
 - At power-on, the saved settings are loaded.
 - If you change a default in `DEFAULT_SETTINGS` (in `panTiltMount.cpp`) and upload again, the next power-on replaces the saved settings with the new defaults.
 
-These aren't saved and are reset at every power-on: ball feeding (off), the pan sweep (off), the DC motors (off) and the positions (home is wherever the motors are).
+These aren't saved and are reset at every power-on: feeding and ball programs (off), the DC motors (off) and the positions (home is wherever the motors are).
 
 ## Settings in the code
 
@@ -278,9 +325,12 @@ In `panTiltMount.h`:
 
 | Constant | Default | Meaning |
 |---|---|---|
+| `PIN_BALL_SWITCH` | 2 | Ball switch pin. Must be an interrupt pin (D2 or D3) |
+| `BALL_SWITCH_ACTIVE_LOW` | 1 | 1: switch to GND, read with the internal pull-up. 0: a sensor that outputs HIGH when pressed |
 | `SLIDER_WHEEL_DIAMETER_MM` | 185 | Turret diameter in mm |
-| `BALL_ADVANCE_MM` | 40 | How far the turret's rim moves for each ball, in mm |
 | `SLIDER_GEAR_RATIO` | 1.0 | Motor turns per turret turn (1.0 means the motor drives the turret directly) |
+| `BALL_ADVANCE_MM` | 40 | Gap between balls at the turret's rim, used to calculate the turning time before any is measured |
+| `BALL_SEARCH_MAX_MM` | 120 | How far the turret turns without a ball before feeding stops |
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
 | `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² |
@@ -294,13 +344,13 @@ In `panTiltMount.cpp`:
 | Constant | Default | Meaning |
 |---|---|---|
 | `DEFAULT_SETTINGS` | See above | Defaults for the settings saved in EEPROM |
-| `PAN_SWEEP_POSITION_STEPS` | 400 | Distance of the left and right sweep positions from home, in pan steps |
-| `PAN_AFTER_FEEDER_DELAY_MS` | 250 | Extra wait between the end of a turret cycle and a sweep move |
-| `MAX_FEEDER_PAUSE_MS` | 30000 | Longest `x` pause |
+| `PAN_SIDE_STEPS` | 400 | Distance of the left and right program positions from home, in pan steps |
+| `PAN_AFTER_BALL_DELAY_MS` | 250 | Wait after the last ball at a side before pan moves on |
+| `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
+| `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
+| `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program |
 | `SERIAL_COMMAND_WINDOW_MS` | 20 | How long a command without a line ending can take to arrive |
 | `PCA9685_PWM_FREQUENCY` | 1000 | DC motor PWM frequency in Hz |
-
-If you change the turret constants, send `R` and check that "Slider steps per ball" is right for your turret.
 
 ## How the code works
 
@@ -311,13 +361,13 @@ If you change the turret constants, send `R` and check that "Slider steps per ba
 | `panTiltMount.cpp` | Everything else |
 | `dcmotorspwm.ino`, `noreverseandspintest.ino` | Separate DC motor test programs (see [Test sketches](#test-sketches)) |
 
-The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), then updates the pan sweep and the ball feeder.
+The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, and updates the feeding.
 
 The functions in `panTiltMount.cpp`, by section:
 
 **Setup and main loop**
 
-- `initPanTilt()`: starts serial, sets up the pins, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, turns the stepper drivers on, starts the PCA9685 and turns the DC motors off.
+- `initPanTilt()`: starts serial, sets up the pins and the ball switch interrupt, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, turns the stepper drivers on, starts the PCA9685 and turns the DC motors off.
 - `mainLoop()`: runs `mainLoopIteration()` forever.
 - `mainLoopIteration()`: one pass of the main loop, as described above.
 
@@ -331,20 +381,30 @@ The functions in `panTiltMount.cpp`, by section:
 - `applyPanTiltScaling()`: works out steps per degree for the current step mode and applies the pan/tilt speeds and accelerations.
 - `setPanTiltStepMode(mode)`: the `m` command.
 
-**Ball feeder**
+**Ball switch**
 
-- `startFeeder(pauseMs)` and `stopFeeder()`: the `x` command.
-- `updateFeeder(now)`: runs the feed cycle. It ends an advance and starts the pause, or starts the next advance once the pause is over, pan and tilt are still and no sweep move is waiting.
-- `nextBallSteps()`: the number of steps for the next ball, carrying the leftover fraction of a step over to the next one.
+- `ballSwitchInterrupt()`: runs on every press. If the switch is armed, it records a ball and disarms the switch.
+- `updateBallSwitch(now)`: re-arms the switch once it has read released for 20 ms, so contact bounce or a ball resting on the switch can't count twice.
+- `takeBallSwitchEvent()`: true once for each ball the switch reported.
+- `ballSwitchPressed()`: reads the switch.
 
-**Pan sweep**
+**Turret**
 
-- `startPanSweep(positions, dwellMs)`: builds the route from the chosen positions and queues the move to the first one.
-- `updatePanSweep(now)`: waits for pan to arrive, holds each position for the pause, queues the next move, and lets a queued move go once the turret's cycle has ended and 250 ms have passed.
-- `queuePanSweepMove(target)`: queues a move to a pan position, in steps from home.
-- `panSweepPositionSteps(position)`: turns left, centre and right into −400, 0 and +400 steps.
-- `cancelPanSweep()`: turns the sweep off and leaves the current move alone.
-- `stopPanSweep()`: turns the sweep off and slows pan to a stop (the `p0` command).
+- `startTurretSearch(now)`: takes the step-mode pins and starts turning, for at most `BALL_SEARCH_MAX_MM`. Refuses while pan or tilt are moving.
+- `stopTurret()`: stops the turret at once and gives the pins back to pan and tilt.
+
+**Ball feeding**
+
+- `startContinuousFeeding(pauseMs)`: the `x` command.
+- `startBallProgram(counts, periodMs)`: starts a ball program and moves pan to its first side, or only changes the rate if the same program is running.
+- `stopFeeding()`: stops all feeding (`x0`, `p0`, a manual pan move, or no ball found).
+- `updateFeeding(now)`: the feeding cycle: wait for the stop time, turn until a ball is fired, and in a ball program move pan to the next side when a side is done.
+- `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current side and moves on to the next side.
+- `nominalBallMoveMs()`: calculated turning time for one ball, using the same speed-up as AccelStepper.
+- `programStopMs()`: stop time = time per ball − average turning time, or 0 if the turret can't keep up.
+- `resetMoveEstimateIfSpeedChanged()`: goes back to the calculated turning time when the turret speed changes.
+- `nextProgramSide(side)` and `sidePanSteps(side)`: the order of the sides (left, center, right, then left again, skipping sides with 0 balls) and their pan positions.
+- `printBallProgram()`, `printTurretTiming(stopMs)` and `printSideName(side)`: the replies.
 
 **Pan, tilt and drivers**
 
@@ -363,7 +423,8 @@ The functions in `panTiltMount.cpp`, by section:
 - `pollSerial(now)`: collects the bytes that have arrived into a command without waiting, and skips the old joystick packet.
 - `executeCommand()`: runs the collected command.
 - `handleCommand(instruction, value)`: chooses what to do for each command letter.
-- `handlePanCommand(value)` and `parsePanSweep(...)`: the three forms of the `p` command.
+- `handlePanCommand(value)`: the `p` command: ball program, manual move or `p0`.
+- `parseBallProgram(value, counts, secondsPerBall)` and `isInteger(value)`: check the `p` value.
 - `handleFeederCommand(pauseMs)`: the `x` command.
 
 **Settings and status**
@@ -373,7 +434,7 @@ The functions in `panTiltMount.cpp`, by section:
 - `readSavedSettings(out)`: reads the saved settings and checks them.
 - `defaultsFingerprint()`: a hash of `DEFAULT_SETTINGS`, saved with the settings so a change of defaults can be detected.
 - `settingsAreValid(s)` and `isValidSpeed(speed)`: sanity checks for loaded and received values.
-- `debugReport()` and `printSettings(s)`: the `R` report.
+- `debugReport()`, `printFeedingStatus()` and `printSettings(s)`: the `R` report.
 
 ## Test sketches
 

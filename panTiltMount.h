@@ -20,7 +20,11 @@
 #define PIN_DIRECTION_TILT 5
 #define PIN_STEP_PAN 4
 #define PIN_DIRECTION_PAN 3
-#define PIN_SLIDER_HALL 2
+#define PIN_BALL_SWITCH 2 //Limit switch pressed by each ball that is fired. Must be D2 or D3 (interrupt pins); D3 is taken.
+
+//1: the switch connects D2 to GND when pressed (the internal pull-up holds D2 HIGH otherwise).
+//0: a sensor module drives D2 HIGH when pressed.
+#define BALL_SWITCH_ACTIVE_LOW 1
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Step modes                                                                                                                                           */
@@ -44,11 +48,12 @@
 #define PAN_GEAR_RATIO 8.4705882352941176470588235294118 //144/17 teeth
 #define TILT_GEAR_RATIO 3.047619047619047619047619047619 //64/21 teeth
 
-//The slider stepper drives the ball turret. Each ball advances the turret by BALL_ADVANCE_MM measured at the rim.
+//The slider stepper drives the ball turret. It turns until the ball switch reports a ball, then stops.
 //Slider distances and speeds (the 'X' command, the debug report) are in millimetres at the turret rim.
 #define SLIDER_WHEEL_DIAMETER_MM 185.0
-#define BALL_ADVANCE_MM 40.0
 #define SLIDER_GEAR_RATIO 1.0 //Motor turns per turret turn: 1.0 = motor drives the turret directly
+#define BALL_ADVANCE_MM 40.0 //Ball spacing at the turret rim: only used to estimate the turret's move time for the first ball
+#define BALL_SEARCH_MAX_MM 120.0 //If the turret turns this far without a ball reaching the switch, feeding stops (turret empty or switch not working)
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
 #define TILT_ACCELERATION 150.0 //degrees/second^2
@@ -62,7 +67,7 @@
 
 #define INSTRUCTION_BYTES_SLIDER_PAN_TILT_SPEED 4 //Legacy binary joystick packet (4 + 6 bytes): read and ignored
 #define INSTRUCTION_STEP_MODE 'm' //Pan/tilt step mode: m1, m2, m4, m8, m16 (the slider always stays at full step)
-#define INSTRUCTION_PAN_MOVE 'p' //p<steps> relative move; p<L><C><R><seconds> sweep ('0' = stop at left/centre/right, 'x' = skip), e.g. p0x05; p0 stops the sweep
+#define INSTRUCTION_PAN_MOVE 'p' //p<steps> relative move; p<L><C><R>-<seconds> ball program, e.g. p353-2 = 3 left, 5 center, 3 right, 2 s per ball; p0 stops
 #define INSTRUCTION_TILT_MOVE 't' //t<steps> relative move
 #define INSTRUCTION_SET_HOME 'h'
 #define INSTRUCTION_ENABLE 'e' //Toggle the stepper drivers on/off
@@ -74,13 +79,13 @@
 #define INSTRUCTION_INVERT_SLIDER 'j'
 #define INSTRUCTION_DEBUG_STATUS 'R'
 #define INSTRUCTION_SAVE_TO_EEPROM 'U'
-#define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> start feeding balls with the slider stepper, x0 stop
+#define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> feed balls at the current pan position, stopping the turret <pause ms> after each ball; x0 stops all feeding
 #define INSTRUCTION_DC_MOTOR_1_SPEED 'b' //PWM 0-4095
 #define INSTRUCTION_DC_MOTOR_2_SPEED 'B' //PWM 0-4095
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.3.0"
+#define VERSION_NUMBER "3.4.0"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
