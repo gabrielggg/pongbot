@@ -4,7 +4,7 @@ Arduino Nano firmware for pongbot. It drives:
 
 - a **pan/tilt head** on two stepper motors,
 - a **ball turret** on a third stepper motor (the board's "slider" output). For each ball it turns until a **ball switch** reports the ball fired, then stops for a while,
-- **two DC motors** through a PCA9685 PWM board.
+- **two launcher wheels** (DC motors) through a PCA9685 PWM board. They can turn either way, and the speed difference between the top and bottom wheel gives the ball topspin or backspin.
 
 A **ball program** such as `p353-2` fires 3 balls to the left, 5 to the center and 3 to the right, one ball every 2 seconds.
 
@@ -40,8 +40,8 @@ The DC motors are driven from PCA9685 channels at 1 kHz:
 
 | DC motor | PCA9685 channels (IN1 / IN2) |
 |---|---|
-| Motor 1 (`b` command) | 0 / 1 |
-| Motor 2 (`B` command) | 2 / 3 |
+| Bottom launcher wheel, motor 1 (`b` command) | 0 / 1 |
+| Top launcher wheel, motor 2 (`B` command) | 2 / 3 |
 | Motor 3, the old turret motor | 4 / 5 (always off) |
 
 ## Building and uploading
@@ -90,21 +90,21 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 | `i<0 or 1>` | Pan direction: normal or reversed |
 | `I<0 or 1>` | Tilt direction: normal or reversed |
 | `j<0 or 1>` | Turret direction: normal or reversed |
-| `b<0-4095>` | DC motor 1 speed |
-| `B<0-4095>` | DC motor 2 speed |
+| `B<-4095 to 4095>` | Top wheel speed (negative turns it backwards) |
+| `b<-4095 to 4095>` | Bottom wheel speed (negative turns it backwards) |
 | `U` | Save the settings to EEPROM |
 | `R` | Print a status report |
 
 Example session:
 
 ```
-b3000      DC motor 1 at about 73 %
-B3000      DC motor 2 at about 73 %
+B750       top wheel at about 18 %
+b0         bottom wheel stopped: topspin
+t500       aim a little higher
 p353-2     3 balls left, 5 center, 3 right, one ball every 2 s, repeating
 p353-1.5   same balls, one every 1.5 s
 p0         stop the program
-b0         DC motor 1 off
-B0         DC motor 2 off
+B0         top wheel off
 ```
 
 ### Ball program: `p<L><C><R>-<seconds>`
@@ -227,14 +227,23 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 Speeds and directions take effect straight away. Send `U` to keep them after a restart.
 
-### DC motors: `b`, `B`
+### Launcher wheels and spin: `B`, `b`
 
-**`b<0-4095>`** sets DC motor 1's PWM duty: 0 stops it (it coasts), 4095 is full speed, and `b2048` is about 50 %. **`B<0-4095>`** does the same for DC motor 2.
+**`B<speed>`** sets the top wheel and **`b<speed>`** the bottom wheel, as a PWM duty from −4095 to 4095. 0 stops the wheel (it coasts), and `B2048` is about 50 %.
 
-- Values outside 0 to 4095 are clamped.
-- The motors only turn one way.
-- They're off at every power-on, and their speeds aren't saved.
-- No reply.
+- Positive values turn a wheel the way it has always turned. Negative values turn it the opposite way.
+- When a wheel has to change direction, it's braked for 500 ms first, then started the other way. A new speed sent during those 500 ms is applied when the braking ends.
+- Values outside −4095 to 4095 are clamped.
+- The wheels are off at every power-on, and their speeds aren't saved.
+- Replies: `Top motor: 750`, or `Bottom motor: -300 (braking first)` when the wheel has to change direction.
+
+The speed difference between the wheels gives the ball its spin:
+
+- **Topspin:** the top wheel turns faster than the bottom one. Tested: `B750 b0 t500`.
+- **Backspin:** the bottom wheel turns faster than the top one. Tested: `B500 b600 t450`.
+- **Stronger spin:** turn the slower wheel backwards, for example `B750 b-300`. The ball comes out slower but spins more.
+
+The bigger the difference between the two wheels, the more spin. The faster both turn, the faster the ball. `t` sets the height of the shot (see [Tilt](#tilt-t)).
 
 ### Save and status: `U`, `R`
 
@@ -260,7 +269,9 @@ Feeding: off
 Turret per ball: about 391 ms turning.
 Balls fired: 0
 Ball switch: released
-Version: 3.4.0
+Top motor: 0
+Bottom motor: 0
+Version: 3.5.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -317,7 +328,7 @@ The most torque a stepper can give is still set by its driver's current limit (t
 - At power-on, the saved settings are loaded.
 - If you change a default in `DEFAULT_SETTINGS` (in `panTiltMount.cpp`) and upload again, the next power-on replaces the saved settings with the new defaults.
 
-These aren't saved and are reset at every power-on: feeding and ball programs (off), the DC motors (off) and the positions (home is wherever the motors are).
+These aren't saved and are reset at every power-on: feeding and ball programs (off), the launcher wheels (off) and the positions (home is wherever the motors are).
 
 ## Settings in the code
 
@@ -351,6 +362,7 @@ In `panTiltMount.cpp`:
 | `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program |
 | `SERIAL_COMMAND_WINDOW_MS` | 20 | How long a command without a line ending can take to arrive |
 | `PCA9685_PWM_FREQUENCY` | 1000 | DC motor PWM frequency in Hz |
+| `DC_MOTOR_REVERSE_BRAKE_MS` | 500 | How long a wheel brakes before it changes direction |
 
 ## How the code works
 
@@ -361,7 +373,7 @@ In `panTiltMount.cpp`:
 | `panTiltMount.cpp` | Everything else |
 | `dcmotorspwm.ino`, `noreverseandspintest.ino` | Separate DC motor test programs (see [Test sketches](#test-sketches)) |
 
-The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, and updates the feeding.
+The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, updates the feeding, and restarts a wheel that has finished braking.
 
 The functions in `panTiltMount.cpp`, by section:
 
@@ -413,9 +425,13 @@ The functions in `panTiltMount.cpp`, by section:
 - `toggleSteppersEnabled()`: the `e` command.
 - `panDegreesToSteps()`, `tiltDegreesToSteps()`, `panStepsToDegrees()`, `tiltStepsToDegrees()`, `sliderMillimetresToSteps()` and `sliderStepsToMillimetres()`: unit conversions.
 
-**DC motors**
+**Launcher wheels**
 
-- `setDcMotor(in1, in2, speed)`: sets one DC motor's PWM (0 to 4095) on the PCA9685.
+- `handleWheelCommand(motor, speed)`: the `B` and `b` commands.
+- `setDcMotorSpeed(motor, speed)`: sets a wheel's speed and direction. Brakes the wheel first if it has to change direction.
+- `updateDcMotor(motor, now)`: starts a braked wheel the new way once the 500 ms are over.
+- `writeDcMotor(in1, in2, speed)`: drives the two PCA9685 channels of a motor for a speed and direction.
+- `dcMotorTarget(motor)`: the speed a wheel is set to, for the status report.
 - `stopDcMotors()`: turns all three DC motor outputs off.
 
 **Serial commands**

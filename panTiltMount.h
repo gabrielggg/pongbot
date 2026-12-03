@@ -80,12 +80,12 @@
 #define INSTRUCTION_DEBUG_STATUS 'R'
 #define INSTRUCTION_SAVE_TO_EEPROM 'U'
 #define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> feed balls at the current pan position, stopping the turret <pause ms> after each ball; x0 stops all feeding
-#define INSTRUCTION_DC_MOTOR_1_SPEED 'b' //PWM 0-4095
-#define INSTRUCTION_DC_MOTOR_2_SPEED 'B' //PWM 0-4095
+#define INSTRUCTION_BOTTOM_MOTOR_SPEED 'b' //Bottom launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
+#define INSTRUCTION_TOP_MOTOR_SPEED 'B' //Top launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.4.0"
+#define VERSION_NUMBER "3.5.0"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

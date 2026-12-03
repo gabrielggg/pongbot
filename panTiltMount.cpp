@@ -7,6 +7,7 @@
  * - 'x' feeds balls at the current pan position with a fixed stop time. A ball program ('p', e.g. p353-2) fires a number of balls at the
  *   left, center and right pan positions at a set rate: the turret's stop time after each ball is worked out from that rate.
  * - The turret and pan/tilt take turns, because they share the drivers' step-mode pins (see "Shared micro-step pins").
+ * - The two launcher wheels can turn either way: the speed difference between the top and bottom wheel gives the ball its spin.
  *
  * See panTiltMount.h for the pin map, the mechanical constants and the list of serial commands.
  *--------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -274,20 +275,91 @@ static void toggleSteppersEnabled(void){
 }
 
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-/* DC motors (PCA9685)                                                                                                                                    */
+/* Launcher wheels (DC motors on the PCA9685)                                                                                                             */
+/*                                                                                                                                                        */
+/* 'b' sets the bottom wheel (DC motor 1) and 'B' the top wheel (DC motor 2), from -4095 to 4095. Positive values turn a wheel the way it has always      */
+/* turned (IN2 driven, IN1 low); negative values turn it the opposite way (IN1 driven), for stronger spin. Topspin: top wheel faster than the bottom one; */
+/* backspin: the other way round. A motor that has to change direction is braked for DC_MOTOR_REVERSE_BRAKE_MS first, so the driver never has to reverse */
+/* a motor that is still spinning fast.                                                                                                                   */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-//speed: 0 (stop/coast) to PWM_MAX. The motors only turn one way: IN2 is driven, IN1 held low.
-static void setDcMotor(uint8_t in1, uint8_t in2, long speed){
-    speed = constrain(speed, 0, PWM_MAX);
-    pca.setPWM(in1, 0, 0);
-    pca.setPWM(in2, 0, (uint16_t)speed);
+#define DC_MOTOR_REVERSE_BRAKE_MS 500
+#define PCA9685_FULL_ON 4096 //An "on" time of 4096 sets the channel fully on
+
+struct DcMotor {
+    uint8_t in1;
+    uint8_t in2;
+    int16_t speed; //What the motor is set to now: -PWM_MAX..PWM_MAX, 0 = coasting
+    int16_t pendingSpeed; //Applied when braking ends
+    bool braking;
+    unsigned long brakeStart;
+};
+
+static DcMotor bottom_wheel = {DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, 0, 0, false, 0};
+static DcMotor top_wheel = {DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, 0, 0, false, 0};
+
+static void writeDcMotor(uint8_t in1, uint8_t in2, int speed){
+    if(speed > 0){
+        pca.setPWM(in1, 0, 0);
+        pca.setPWM(in2, 0, (uint16_t)speed);
+    }
+    else if(speed < 0){
+        pca.setPWM(in2, 0, 0);
+        pca.setPWM(in1, 0, (uint16_t)(-speed));
+    }
+    else{ //Coast
+        pca.setPWM(in1, 0, 0);
+        pca.setPWM(in2, 0, 0);
+    }
+}
+
+//Returns true if the motor has to brake before it can turn the new way
+static bool setDcMotorSpeed(DcMotor &motor, long speed){
+    speed = constrain(speed, -PWM_MAX, PWM_MAX);
+    if(motor.braking){
+        motor.pendingSpeed = speed;
+        return true;
+    }
+    if((speed > 0 && motor.speed < 0) || (speed < 0 && motor.speed > 0)){
+        pca.setPWM(motor.in1, PCA9685_FULL_ON, 0); //Both inputs on: the driver brakes the motor
+        pca.setPWM(motor.in2, PCA9685_FULL_ON, 0);
+        motor.braking = true;
+        motor.brakeStart = millis();
+        motor.pendingSpeed = speed;
+        motor.speed = 0;
+        return true;
+    }
+    motor.speed = speed;
+    writeDcMotor(motor.in1, motor.in2, speed);
+    return false;
+}
+
+static void updateDcMotor(DcMotor &motor, unsigned long now){
+    if(motor.braking && now - motor.brakeStart >= DC_MOTOR_REVERSE_BRAKE_MS){
+        motor.braking = false;
+        motor.speed = motor.pendingSpeed;
+        writeDcMotor(motor.in1, motor.in2, motor.speed);
+    }
+}
+
+static int dcMotorTarget(const DcMotor &motor){
+    return motor.braking ? motor.pendingSpeed : motor.speed;
+}
+
+static void handleWheelCommand(DcMotor &motor, long speed){
+    speed = constrain(speed, -PWM_MAX, PWM_MAX);
+    bool braking = setDcMotorSpeed(motor, speed);
+    printi((&motor == &top_wheel) ? F("Top motor: ") : F("Bottom motor: "), speed, braking ? F(" (braking first)\n") : F("\n"));
 }
 
 static void stopDcMotors(void){
-    setDcMotor(DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, 0);
-    setDcMotor(DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, 0);
-    setDcMotor(DC_MOTOR_3_IN1, DC_MOTOR_3_IN2, 0);
+    DcMotor *wheels[2] = {&bottom_wheel, &top_wheel};
+    for(uint8_t i = 0; i < 2; i++){
+        wheels[i]->braking = false;
+        wheels[i]->speed = 0;
+        writeDcMotor(wheels[i]->in1, wheels[i]->in2, 0);
+    }
+    writeDcMotor(DC_MOTOR_3_IN1, DC_MOTOR_3_IN2, 0);
 }
 
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -675,6 +747,8 @@ static void debugReport(void){
     printi(F("Tilt max speed: "), tiltStepsToDegrees(stepper_tilt.maxSpeed()), 3, F("º/s\n"));
     printi(F("Slider max speed: "), sliderStepsToMillimetres(stepper_slider.maxSpeed()), 3, F("mm/s\n"));
     printFeedingStatus();
+    printi(F("Top motor: "), dcMotorTarget(top_wheel));
+    printi(F("Bottom motor: "), dcMotorTarget(bottom_wheel));
     printi(F("Version: "));
     printi(F(VERSION_NUMBER));
     printi(F("\n"));
@@ -784,12 +858,12 @@ static void handleCommand(char instruction, const char *value){
             handleFeederCommand(valueInt);
         }
         break;
-        case INSTRUCTION_DC_MOTOR_1_SPEED:{
-            setDcMotor(DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, valueInt);
+        case INSTRUCTION_BOTTOM_MOTOR_SPEED:{
+            handleWheelCommand(bottom_wheel, valueInt);
         }
         break;
-        case INSTRUCTION_DC_MOTOR_2_SPEED:{
-            setDcMotor(DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, valueInt);
+        case INSTRUCTION_TOP_MOTOR_SPEED:{
+            handleWheelCommand(top_wheel, valueInt);
         }
         break;
         case INSTRUCTION_PAN_MOVE:{
@@ -978,6 +1052,8 @@ void mainLoopIteration(void){
 
     updateBallSwitch(now);
     updateFeeding(now);
+    updateDcMotor(bottom_wheel, now);
+    updateDcMotor(top_wheel, now);
 }
 
 void mainLoop(void){
