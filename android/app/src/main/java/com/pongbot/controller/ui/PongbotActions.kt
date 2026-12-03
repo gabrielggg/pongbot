@@ -1,0 +1,62 @@
+package com.pongbot.controller.ui
+
+import com.pongbot.controller.model.DrillPreset
+import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.robot.Axis
+import com.pongbot.controller.robot.PairedDevice
+import com.pongbot.controller.robot.Side
+import com.pongbot.controller.robot.Wheel
+
+/** Everything the screens can ask for. All methods do nothing by default, for previews and screenshots. */
+interface PongbotActions {
+    // Connection
+    fun refreshBluetooth() {}
+    fun connect(device: PairedDevice) {}
+    fun connectDemo() {}
+    fun disconnect() {}
+
+    // Drill
+    fun setCount(side: Side, count: Int) {}
+    fun cycleCount(side: Side) {}
+    fun setSecondsPerBall(seconds: Double) {}
+    fun setDrillShot(name: String?) {}
+    fun startDrill() {}
+    fun stopDrill() {}
+    fun applyDrillChanges() {}
+    fun loadDrillPreset(preset: DrillPreset) {}
+    fun saveDrillPreset(name: String) {}
+    fun deleteDrillPreset(preset: DrillPreset) {}
+    fun dismissOutOfBalls() {}
+
+    // Shots: wheels and height
+    fun setWheel(wheel: Wheel, pwm: Int, finished: Boolean) {}
+    fun stopWheels() {}
+    fun swapWheels() {}
+    fun applyShot(shot: ShotPreset) {}
+    fun saveShotPreset(name: String) {}
+    fun deleteShotPreset(shot: ShotPreset) {}
+
+    // Aim
+    fun jogPan(direction: Int) {}
+    fun jogTilt(direction: Int) {}
+    fun setPanJog(steps: Int) {}
+    fun setTiltJog(steps: Int) {}
+    fun panToHome() {}
+    fun tiltToHome() {}
+    fun setHome() {}
+    fun setFeedPause(ms: Int) {}
+    fun startFeeding() {}
+    fun stopFeeding() {}
+
+    // Robot settings
+    fun refreshStatus() {}
+    fun setMaxSpeed(axis: Axis, value: Double) {}
+    fun setStepMode(mode: Int) {}
+    fun setInverted(axis: Axis, inverted: Boolean) {}
+    fun setDriversEnabled(enabled: Boolean) {}
+    fun saveSettings() {}
+
+    // Console
+    fun sendRaw(command: String) {}
+    fun clearLog() {}
+}

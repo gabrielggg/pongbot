@@ -8,8 +8,9 @@ Arduino Nano firmware for pongbot. It drives:
 
 A **ball program** such as `p353-2` fires 3 balls to the left, 5 to the center and 3 to the right, one ball every 2 seconds.
 
-You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module.
+You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module, or with the [Android app](#android-app).
 
+- [Android app](#android-app)
 - [Hardware](#hardware)
 - [Building and uploading](#building-and-uploading)
 - [Serial commands](#serial-commands)
@@ -19,6 +20,10 @@ You control it with short text commands over serial at 9600 baud, through USB or
 - [Settings in the code](#settings-in-the-code)
 - [How the code works](#how-the-code-works)
 - [Test sketches](#test-sketches)
+
+## Android app
+
+The [`android`](android) folder has an app that controls the robot over Bluetooth. You set the balls for each side on a picture of the table, choose the rhythm and the spin, aim the robot and change its settings. A demo mode lets you try it without the robot. See [android/README.md](android/README.md) to install and use it.
 
 ## Hardware
 
