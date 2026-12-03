@@ -1,537 +1,763 @@
-#include "PanTiltMount.h"
-#include <Iibrary.h> //A library I created for Arduino that contains some simple functions I commonly use. Library available at: https://github.com/isaac879/Iibrary
-#include <AccelStepper.h> //Library to control the stepper motors http://www.airspayce.com/mikem/arduino/AccelStepper/index.html
-#include <MultiStepper.h> //Library to control multiple coordinated stepper motors http://www.airspayce.com/mikem/arduino/AccelStepper/classMultiStepper.html#details
-#include <EEPROM.h> //To be able to save values when powered off
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------
+ * Pongbot firmware: pan/tilt steppers, a ball turret driven by the slider stepper and two DC motors on a PCA9685.
+ *
+ * - Pan and tilt run at 1/8 step (precision). The step mode can be changed with the 'm' command.
+ * - The slider stepper runs at full step (maximum torque per step) and turns the ball turret one ball at a time ('x' command).
+ * - The automatic pan sweep ('p' command) and the turret take turns: the turret only advances while pan and tilt are still,
+ *   and a queued sweep move waits until the turret has finished its advance and its pause.
+ *
+ * See panTiltMount.h for the pin map, the mechanical constants and the list of serial commands.
+ *--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+#include "panTiltMount.h"
+#include <Iibrary.h> //printi() helpers: https://github.com/isaac879/Iibrary
+#include <AccelStepper.h> //http://www.airspayce.com/mikem/arduino/AccelStepper/
+#include <EEPROM.h>
 #include <Wire.h>
 #include <Adafruit_PWMServoDriver.h>
 
-// --------------------------------------------------
-// AUTOMATIC PAN SWEEP
-// --------------------------------------------------
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Hardware                                                                                                                                               */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-enum PanSweepState
-{
+#define PCA9685_ADDRESS 0x40
+#define PCA9685_PWM_FREQUENCY 1000 //Hz
+
+//PCA9685 channels connected to the DC motor drivers' IN1/IN2 inputs
+#define DC_MOTOR_1_IN1 0
+#define DC_MOTOR_1_IN2 1
+#define DC_MOTOR_2_IN1 2
+#define DC_MOTOR_2_IN2 3
+#define DC_MOTOR_3_IN1 4 //Former turret motor, replaced by the slider stepper: kept switched off
+#define DC_MOTOR_3_IN2 5
+
+#define PWM_MAX 4095
+
+static AccelStepper stepper_pan(AccelStepper::DRIVER, PIN_STEP_PAN, PIN_DIRECTION_PAN);
+static AccelStepper stepper_tilt(AccelStepper::DRIVER, PIN_STEP_TILT, PIN_DIRECTION_TILT);
+static AccelStepper stepper_slider(AccelStepper::DRIVER, PIN_STEP_SLIDER, PIN_DIRECTION_SLIDER);
+
+static Adafruit_PWMServoDriver pca(PCA9685_ADDRESS);
+
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Settings saved to EEPROM with the 'U' command                                                                                                          */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+struct Settings {
+    int16_t panTiltStepMode;
+    float panMaxSpeed; //degrees/second
+    float tiltMaxSpeed; //degrees/second
+    float sliderMaxSpeed; //mm/second at the turret rim
+    uint8_t invertPan;
+    uint8_t invertTilt;
+    uint8_t invertSlider;
+};
+
+//Editing a default here makes the next boot replace the saved settings with the new defaults.
+static const Settings DEFAULT_SETTINGS = {
+    DEFAULT_PAN_TILT_STEP_MODE, //panTiltStepMode
+    2000.0, //panMaxSpeed
+    2000.0, //tiltMaxSpeed
+    100.0, //sliderMaxSpeed: about the speed of the old DC turret motor (one turn in 5.7 s)
+    0, //invertPan
+    0, //invertTilt
+    0 //invertSlider
+};
+
+static Settings settings = DEFAULT_SETTINGS;
+
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Runtime state                                                                                                                                          */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+static bool enable_state = true;
+
+static float pan_steps_per_degree = 0; //Depend on the pan/tilt step mode, set by applyPanTiltScaling()
+static float tilt_steps_per_degree = 0;
+
+static const float SLIDER_STEPS_PER_MILLIMETRE = (STEPPER_STEPS_PER_REV * SLIDER_STEP_MODE * SLIDER_GEAR_RATIO) / (PI * SLIDER_WHEEL_DIAMETER_MM);
+static const float SLIDER_STEPS_PER_BALL = SLIDER_STEPS_PER_MILLIMETRE * BALL_ADVANCE_MM; //Not a whole number: see nextBallSteps()
+
+//Shared micro-step pins
+static bool slider_owns_step_mode_pins = false;
+
+//Ball feeder (turret on the slider stepper)
+#define MAX_FEEDER_PAUSE_MS 30000L
+
+static bool feeder_enabled = false;
+static bool feeder_first_ball_pending = false; //The first ball after 'x' goes without the pause
+static bool feeder_moving = false; //The slider is advancing a ball
+static bool feeder_cycle_in_progress = false; //Advance + pause not finished yet: queued pan sweep moves wait for it
+static unsigned long feeder_pause_ms = 500;
+static unsigned long feeder_pause_start = 0;
+static float feeder_step_remainder = 0; //Fraction of a step carried over to the next ball
+
+//Automatic pan sweep
+#define PAN_SWEEP_POSITION_STEPS 400L //Left = -400, centre = 0, right = +400 pan steps from home
+#define PAN_AFTER_FEEDER_DELAY_MS 250 //Extra wait between the end of a turret cycle and a sweep move
+#define MAX_PAN_SWEEP_DWELL_S 32767L
+
+enum PanSweepState {
     PAN_SWEEP_IDLE,
     PAN_SWEEP_ARRIVE_POSITION,
     PAN_SWEEP_WAIT_POSITION
 };
 
-bool panSweepEnabled = false;
+static bool pan_sweep_enabled = false;
+static PanSweepState pan_sweep_state = PAN_SWEEP_IDLE;
+static unsigned long pan_sweep_dwell_ms = 3000;
+static unsigned long pan_sweep_timer = 0;
+static bool pan_sweep_position_enabled[3] = {false, false, false}; //Index 0 = left, 1 = centre, 2 = right
+static uint8_t pan_sweep_route[3];
+static uint8_t pan_sweep_route_count = 0;
+static int8_t pan_sweep_route_index = 0;
+static int8_t pan_sweep_direction = 1;
 
-PanSweepState panSweepState = PAN_SWEEP_IDLE;
+static bool pan_sweep_move_pending = false; //A sweep move is waiting for the turret
+static bool pan_sweep_delay_started = false;
+static unsigned long pan_sweep_delay_start = 0;
+static long pan_sweep_pending_target = 0; //Absolute pan position of the queued move
 
-unsigned long panSweepDwellMs = 3000;
-unsigned long panSweepTimer = 0;
+//Serial command reader
+#define SERIAL_COMMAND_WINDOW_MS 20 //A command ends at '\n' / '\r' or this long after its first byte
+#define LEGACY_PACKET_BYTES 6
+#define LEGACY_PACKET_TIMEOUT_MS 50
 
-// Pending automatic pan movement
-bool panSweepMovePending = false;
-bool panSweepDelayStarted = false;
+static char command_instruction = 0; //0 = waiting for the next command
+static char command_value[MAX_STRING_LENGTH + 1];
+static uint8_t command_value_length = 0;
+static uint8_t command_skip_bytes = 0; //Bytes of a legacy binary packet still to discard
+static unsigned long command_start_ms = 0;
 
-long panSweepPendingSteps = 0;
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Unit conversions                                                                                                                                       */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-PanSweepState panSweepPendingArrivalState = PAN_SWEEP_IDLE;
+static float panDegreesToSteps(float degrees){
+    return degrees * pan_steps_per_degree;
+}
 
-unsigned long panSweepMoveDelayStart = 0;
+static float tiltDegreesToSteps(float degrees){
+    return degrees * tilt_steps_per_degree;
+}
 
-// Delay after turret finishes its cycle
-const unsigned long PAN_AFTER_TURRET_DELAY_MS = 250;
+static float panStepsToDegrees(float steps){
+    return steps / pan_steps_per_degree;
+}
 
+static float tiltStepsToDegrees(float steps){
+    return steps / tilt_steps_per_degree;
+}
 
-extern AccelStepper stepper_pan;
+static float sliderMillimetresToSteps(float mm){
+    return mm * SLIDER_STEPS_PER_MILLIMETRE;
+}
 
-Adafruit_PWMServoDriver pca = Adafruit_PWMServoDriver(0x40);
+static float sliderStepsToMillimetres(float steps){
+    return steps / SLIDER_STEPS_PER_MILLIMETRE;
+}
 
-// DC SLIDER MOTOR - BALL INDEXING
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Shared micro-step pins                                                                                                                                 */
+/*                                                                                                                                                        */
+/* MS1..MS3 go to all three A4988 drivers, so the drivers can't be set to different step modes at the same time. The pins are shared out instead:         */
+/*  - pan and tilt own them by default, set to settings.panTiltStepMode (1/8);                                                                            */
+/*  - the slider borrows them, set to SLIDER_STEP_MODE (full step), for the length of each turret move.                                                   */
+/* An A4988 only applies a new MSx value on its next STEP rising edge, so a driver that is not being stepped ignores the change. It is safe as long as    */
+/* pan/tilt are never stepped while the slider has the pins and the slider is never stepped while it doesn't: mainLoopIteration() enforces this.         */
+/* The slider driver only ever steps at full step, so it always sits on a full-step position, which every step mode shares.                              */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-const int SLIDER_FIXED_PWM = 1500;
+static bool isValidStepMode(int mode){
+    return mode == FULL_STEP || mode == HALF_STEP || mode == QUARTER_STEP || mode == EIGHTH_STEP || mode == SIXTEENTH_STEP;
+}
 
-const float SLIDER_WHEEL_DIAMETER_CM = 18.5;
-const float BALL_ADVANCE_CM = 4.0;
+static void writeStepModePins(int mode){
+    //A4988 truth table: full = LLL, 1/2 = HLL, 1/4 = LHL, 1/8 = HHL, 1/16 = HHH
+    digitalWrite(PIN_MS1, (mode == HALF_STEP || mode == EIGHTH_STEP || mode == SIXTEENTH_STEP) ? HIGH : LOW);
+    digitalWrite(PIN_MS2, (mode == QUARTER_STEP || mode == EIGHTH_STEP || mode == SIXTEENTH_STEP) ? HIGH : LOW);
+    digitalWrite(PIN_MS3, (mode == SIXTEENTH_STEP) ? HIGH : LOW);
+}
 
-// One revolution = 5720 ms at PWM 1500
-const float SLIDER_REVOLUTION_TIME_MS = 5720.0;
+static bool panTiltMoving(void){
+    return stepper_pan.isRunning() || stepper_tilt.isRunning();
+}
 
-unsigned long sliderBallPauseMs = 500;
+//Gives the pins to the slider at full step. Fails while pan or tilt still have steps to make.
+static bool claimStepModePinsForSlider(void){
+    if(slider_owns_step_mode_pins) return true;
+    if(panTiltMoving()) return false;
+    writeStepModePins(SLIDER_STEP_MODE);
+    slider_owns_step_mode_pins = true;
+    return true;
+}
 
-bool sliderIndexingEnabled = false;
-bool sliderMotorIsRunning = false;
+static void returnStepModePinsToPanTilt(void){
+    if(!slider_owns_step_mode_pins) return;
+    writeStepModePins(settings.panTiltStepMode);
+    slider_owns_step_mode_pins = false;
+}
 
-unsigned long sliderPhaseStart = 0;
-unsigned long sliderOnTimeMs = 0;
+static void applyPanTiltScaling(void){
+    pan_steps_per_degree = (STEPPER_STEPS_PER_REV * settings.panTiltStepMode * PAN_GEAR_RATIO) / 360.0;
+    tilt_steps_per_degree = (STEPPER_STEPS_PER_REV * settings.panTiltStepMode * TILT_GEAR_RATIO) / 360.0;
+    stepper_pan.setMaxSpeed(panDegreesToSteps(settings.panMaxSpeed));
+    stepper_tilt.setMaxSpeed(tiltDegreesToSteps(settings.tiltMaxSpeed));
+    stepper_pan.setAcceleration(panDegreesToSteps(PAN_ACCELERATION));
+    stepper_tilt.setAcceleration(tiltDegreesToSteps(TILT_ACCELERATION));
+}
 
-bool sliderFirstMovePending = false;
+//Changes the pan/tilt step mode only. The slider stays at full step.
+static void setPanTiltStepMode(int newMode){
+    if(!isValidStepMode(newMode)){
+        printi(F("Invalid step mode... Enter a 1, 2, 4, 8, 16 for corresponding step mode.\n"));
+        return;
+    }
+    float stepRatio = (float)newMode / (float)settings.panTiltStepMode;
+    settings.panTiltStepMode = newMode;
+    if(!slider_owns_step_mode_pins){
+        writeStepModePins(newMode); //Otherwise applied when the slider hands the pins back
+    }
+    //Keep the same physical position in the new step units
+    stepper_pan.setCurrentPosition(lround(stepper_pan.currentPosition() * stepRatio));
+    stepper_tilt.setCurrentPosition(lround(stepper_tilt.currentPosition() * stepRatio));
+    applyPanTiltScaling();
+    printi(F("Set to "), newMode, F(" step mode.\n"));
+}
 
-bool panInitialMovePending = false;
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Pan / tilt                                                                                                                                             */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-bool panManualMovePending = false;
-long pendingPanMoveSteps = 0;
+static void panMoveSteps(long steps){
+    stepper_pan.moveTo(stepper_pan.targetPosition() + steps);
+}
 
-// Complete turret cycle = motor ON + OFF pause
-bool sliderCycleInProgress = false;
+static void tiltMoveSteps(long steps){
+    stepper_tilt.moveTo(stepper_tilt.targetPosition() - steps); //Positive values turn the tilt motor backwards
+}
 
-// Delay between finishing turret cycle and starting pan
+static void setPanInverted(bool invert){
+    printi(F("Pan inversion: "), (int)invert);
+    settings.invertPan = invert;
+    stepper_pan.setPinsInverted(invert, false, false);
+}
 
-// Pending automatic pan movement
+static void setTiltInverted(bool invert){
+    printi(F("Tilt inversion: "), (int)invert);
+    settings.invertTilt = invert;
+    stepper_tilt.setPinsInverted(invert, false, false);
+}
 
+static void setSliderInverted(bool invert){
+    printi(F("Slider inversion: "), (int)invert);
+    settings.invertSlider = invert;
+    stepper_slider.setPinsInverted(invert, false, false);
+}
 
+static void toggleSteppersEnabled(void){
+    enable_state = !enable_state;
+    digitalWrite(PIN_ENABLE, enable_state ? LOW : HIGH);
+    if(enable_state){
+        printi(F("Motors enabled.\n"));
+    }
+    else{
+        printi(F("Motors disabled.\n"));
+    }
+}
 
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* DC motors (PCA9685)                                                                                                                                    */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-// Pending manual pan movement
-bool panManualMoveDelayStarted = false;
-unsigned long panManualMoveDelayStart = 0;
+//speed: 0 (stop/coast) to PWM_MAX. The motors only turn one way: IN2 is driven, IN1 held low.
+static void setDcMotor(uint8_t in1, uint8_t in2, long speed){
+    speed = constrain(speed, 0, PWM_MAX);
+    pca.setPWM(in1, 0, 0);
+    pca.setPWM(in2, 0, (uint16_t)speed);
+}
 
-// --------------------------------------------------
-// AUTOMATIC PAN SWEEP
-// --------------------------------------------------
+static void stopDcMotors(void){
+    setDcMotor(DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, 0);
+    setDcMotor(DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, 0);
+    setDcMotor(DC_MOTOR_3_IN1, DC_MOTOR_3_IN2, 0);
+}
 
-// --------------------------------------------------
-// PAN POSITION SELECTION
-// Index 0 = Left
-// Index 1 = Center
-// Index 2 = Right
-// --------------------------------------------------
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Ball feeder: the slider stepper turns the turret by one ball, then pauses                                                                             */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-bool panSweepPositionEnabled[3] = {true, true, true};
+//A ball is a fractional number of steps: carry the remainder so the turret never drifts out of line with the balls.
+static long nextBallSteps(void){
+    feeder_step_remainder += SLIDER_STEPS_PER_BALL;
+    long steps = (long)feeder_step_remainder;
+    feeder_step_remainder -= steps;
+    return steps;
+}
 
-int panSweepRoute[3] = {0, 1, 2};
-int panSweepRouteCount = 3;
+static void startFeeder(unsigned long pauseMs){
+    feeder_pause_ms = pauseMs;
+    if(feeder_enabled) return; //Already feeding: only the pause changes
+    feeder_enabled = true;
+    feeder_first_ball_pending = true;
+}
 
-int panSweepRouteIndex = 0;
-int panSweepDirection = 1;
+//A ball that is already moving finishes its advance, so the turret stays lined up. No new cycle starts.
+static void stopFeeder(void){
+    feeder_enabled = false;
+    feeder_first_ball_pending = false;
+    feeder_cycle_in_progress = false;
+}
 
+static void updateFeeder(unsigned long now){
+    if(feeder_moving){
+        if(stepper_slider.isRunning()) return;
+        //Advance finished: hand the pins back to pan/tilt and start the pause
+        feeder_moving = false;
+        feeder_pause_start = now;
+        returnStepModePinsToPanTilt();
+        return;
+    }
 
+    if(!feeder_enabled) return;
 
+    if(!feeder_first_ball_pending && now - feeder_pause_start < feeder_pause_ms) return;
 
+    feeder_cycle_in_progress = false; //Advance + pause done
 
-// PCA9685 channels
-#define M1_IN1  0
-#define M1_IN2  1
+    if(pan_sweep_move_pending) return; //Let the queued pan sweep move go first
+    if(!claimStepModePinsForSlider()) return; //Pan or tilt still moving
 
-#define M2_IN1  2
-#define M2_IN2  3
+    stepper_slider.move(nextBallSteps());
+    feeder_moving = true;
+    feeder_cycle_in_progress = true;
+    feeder_first_ball_pending = false;
+}
 
-#define M3_IN1  4
-#define M3_IN2  5
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Automatic pan sweep: bounces between the enabled left/centre/right positions, pausing at each one                                                     */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define PWM_MAX 4095
+static long panSweepPositionSteps(uint8_t position){
+    return ((long)position - 1L) * PAN_SWEEP_POSITION_STEPS;
+}
 
-// Motor 1 stays at 100%
-#define MOTOR1_SPEED 4095
+static void queuePanSweepMove(long target){
+    pan_sweep_pending_target = target;
+    pan_sweep_move_pending = true;
+    pan_sweep_delay_started = false;
+}
 
-// Motor 2 speed levels
-int motor2Speeds[] = {
-  3072,  // 75%
-  2048,  // 50%
-  1024   // 25%
+static void cancelPanSweep(void){
+    pan_sweep_enabled = false;
+    pan_sweep_state = PAN_SWEEP_IDLE;
+    pan_sweep_move_pending = false;
+    pan_sweep_delay_started = false;
+}
+
+static void stopPanSweep(void){
+    cancelPanSweep();
+    stepper_pan.stop(); //Decelerate to a stop
+}
+
+static void startPanSweep(const bool positionsEnabled[3], unsigned long dwellMs){
+    pan_sweep_dwell_ms = dwellMs;
+
+    bool sameRoute = pan_sweep_enabled;
+    for(uint8_t i = 0; i < 3; i++){
+        if(pan_sweep_position_enabled[i] != positionsEnabled[i]) sameRoute = false;
+        pan_sweep_position_enabled[i] = positionsEnabled[i];
+    }
+    if(sameRoute) return; //Already sweeping these positions: only the pause changes
+
+    pan_sweep_route_count = 0;
+    for(uint8_t i = 0; i < 3; i++){
+        if(positionsEnabled[i]) pan_sweep_route[pan_sweep_route_count++] = i;
+    }
+    if(pan_sweep_route_count == 0){
+        cancelPanSweep();
+        return;
+    }
+
+    pan_sweep_enabled = true;
+    pan_sweep_state = PAN_SWEEP_IDLE;
+    pan_sweep_route_index = 0;
+    pan_sweep_direction = 1;
+    queuePanSweepMove(panSweepPositionSteps(pan_sweep_route[0]));
+}
+
+static void updatePanSweep(unsigned long now){
+    if(!pan_sweep_enabled) return;
+    if(stepper_pan.isRunning()) return; //Wait for the current move to finish
+
+    if(pan_sweep_move_pending){
+        //Wait for the turret to finish its cycle, then PAN_AFTER_FEEDER_DELAY_MS more
+        if(feeder_cycle_in_progress){
+            pan_sweep_delay_started = false;
+            return;
+        }
+        if(!pan_sweep_delay_started){
+            pan_sweep_delay_start = now;
+            pan_sweep_delay_started = true;
+            return;
+        }
+        if(now - pan_sweep_delay_start < PAN_AFTER_FEEDER_DELAY_MS) return;
+
+        pan_sweep_move_pending = false;
+        pan_sweep_delay_started = false;
+        pan_sweep_state = PAN_SWEEP_ARRIVE_POSITION;
+        stepper_pan.moveTo(pan_sweep_pending_target);
+        return;
+    }
+
+    switch(pan_sweep_state){
+        case PAN_SWEEP_ARRIVE_POSITION:{
+            pan_sweep_timer = now; //Start the pause at this position
+            pan_sweep_state = PAN_SWEEP_WAIT_POSITION;
+        }
+        break;
+        case PAN_SWEEP_WAIT_POSITION:{
+            if(now - pan_sweep_timer < pan_sweep_dwell_ms) return;
+            if(pan_sweep_route_count <= 1){ //Only one position: stay there
+                pan_sweep_timer = now;
+                return;
+            }
+            //Turn around at either end of the route
+            int8_t next = pan_sweep_route_index + pan_sweep_direction;
+            if(next < 0 || next >= pan_sweep_route_count){
+                pan_sweep_direction = -pan_sweep_direction;
+                next = pan_sweep_route_index + pan_sweep_direction;
+            }
+            pan_sweep_route_index = next;
+            queuePanSweepMove(panSweepPositionSteps(pan_sweep_route[pan_sweep_route_index]));
+        }
+        break;
+        case PAN_SWEEP_IDLE:
+        break;
+    }
+}
+
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* EEPROM                                                                                                                                                 */
+/*                                                                                                                                                        */
+/* The saved settings carry a fingerprint of DEFAULT_SETTINGS. At boot they are loaded if the fingerprint still matches; if a default was edited (or the  */
+/* EEPROM holds anything else) the defaults are used and saved instead. So 'U' keeps settings across reboots and new defaults in the code still apply.  */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+
+#define EEPROM_SETTINGS_ADDRESS 0
+#define EEPROM_SETTINGS_MAGIC 0x5042
+
+struct StoredSettings {
+    uint16_t magic;
+    uint32_t defaultsFingerprint;
+    Settings settings;
 };
 
-const int NUM_SPEEDS = sizeof(motor2Speeds) / sizeof(motor2Speeds[0]);
-
-// How long each speed runs
-const int RUN_TIME = 5000;
-
-bool sliderRunning = false;
-
-float sliderRunSpeed = 20.0; 
-// --------------------------------------------------
-// Set motor speed
-// Positive = forward
-// Zero = stop
-// --------------------------------------------------
-void setMotor(int in1, int in2, int speed)
-{
-  speed = constrain(speed, 0, PWM_MAX);
-
-  if (speed > 0)
-  {
-    // Inverted rotation direction
-    pca.setPWM(in1, 0, 0);
-    pca.setPWM(in2, 0, speed);
-  }
-  else
-  {
-    // Stop / coast
-    pca.setPWM(in1, 0, 0);
-    pca.setPWM(in2, 0, 0);
-  }
+static uint32_t defaultsFingerprint(void){
+    //FNV-1a hash of the default values
+    const uint8_t *bytes = (const uint8_t *)&DEFAULT_SETTINGS;
+    uint32_t hash = 2166136261UL;
+    for(size_t i = 0; i < sizeof(DEFAULT_SETTINGS); i++){
+        hash = (hash ^ bytes[i]) * 16777619UL;
+    }
+    return hash;
 }
 
-// Calculate time required to advance 4 cm
-unsigned long calculateBallMovementTime()
-{
-    float circumference =
-        3.14159265 * SLIDER_WHEEL_DIAMETER_CM;
-
-    float movementTime =
-        SLIDER_REVOLUTION_TIME_MS *
-        (BALL_ADVANCE_CM / circumference);
-
-    return (unsigned long)(movementTime + 0.5);
+static bool isValidSpeed(float speed){
+    return speed > 0 && speed < 100000.0; //Also false for NaN
 }
 
-
-// Start DC slider indexing
-void startSliderIndexing()
-{
-    if (sliderIndexingEnabled) return;
-
-    sliderOnTimeMs = calculateBallMovementTime();
-
-    sliderIndexingEnabled = true;
-    sliderMotorIsRunning = false;
-
-    sliderCycleInProgress = false;
-    sliderFirstMovePending = true;
-
-    sliderPhaseStart = millis();
+static bool settingsAreValid(const Settings &s){
+    return isValidStepMode(s.panTiltStepMode)
+        && isValidSpeed(s.panMaxSpeed)
+        && isValidSpeed(s.tiltMaxSpeed)
+        && isValidSpeed(s.sliderMaxSpeed)
+        && s.invertPan <= 1
+        && s.invertTilt <= 1
+        && s.invertSlider <= 1;
 }
 
-
-// Stop DC slider indexing
-void stopSliderIndexing()
-{
-    setMotor(M3_IN1, M3_IN2, 0);
-
-    sliderIndexingEnabled = false;
-    sliderMotorIsRunning = false;
-    sliderFirstMovePending = false;
+static void saveSettings(void){
+    StoredSettings stored;
+    stored.magic = EEPROM_SETTINGS_MAGIC;
+    stored.defaultsFingerprint = defaultsFingerprint();
+    stored.settings = settings;
+    EEPROM.put(EEPROM_SETTINGS_ADDRESS, stored); //Only bytes that changed are written
 }
 
+static bool readSavedSettings(Settings *out){
+    StoredSettings stored;
+    EEPROM.get(EEPROM_SETTINGS_ADDRESS, stored);
+    if(stored.magic != EEPROM_SETTINGS_MAGIC) return false;
+    if(stored.defaultsFingerprint != defaultsFingerprint()) return false;
+    if(!settingsAreValid(stored.settings)) return false;
+    *out = stored.settings;
+    return true;
+}
 
-// Update DC slider indexing
-void updateSliderIndexing()
-{
-    if (!sliderIndexingEnabled) return;
+static void loadSettings(void){
+    if(readSavedSettings(&settings)){
+        printi(F("EEPROM values set.\n"));
+    }
+    else{
+        settings = DEFAULT_SETTINGS;
+        saveSettings();
+        printi(F("EEPROM set to the firmware defaults.\n"));
+    }
+}
 
-    unsigned long currentTime = millis();
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Status report                                                                                                                                          */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-    bool panStopped =
-        (stepper_pan.distanceToGo() == 0 &&
-         stepper_pan.speed() == 0.0);
+static void printSettings(const Settings &s){
+    printi(F("Pan/tilt step mode: "), (int)s.panTiltStepMode);
+    printi(F("Pan max speed: "), s.panMaxSpeed, 3, F("º/s\n"));
+    printi(F("Tilt max speed: "), s.tiltMaxSpeed, 3, F("º/s\n"));
+    printi(F("Slider max speed: "), s.sliderMaxSpeed, 3, F("mm/s\n"));
+    printi(F("Pan invert: "), (int)s.invertPan);
+    printi(F("Tilt invert: "), (int)s.invertTilt);
+    printi(F("Slider invert: "), (int)s.invertSlider);
+}
 
-    if (sliderMotorIsRunning)
-    {
-        // Finish the 4 cm movement
-        if (currentTime - sliderPhaseStart >= sliderOnTimeMs)
-        {
-            setMotor(M3_IN1, M3_IN2, 0);
+static void debugReport(void){
+    printi(F("---Status---\n"));
+    printi(F("Enable state: "), (int)enable_state);
+    printi(F("Pan/tilt step mode: "), (int)settings.panTiltStepMode);
+    printi(F("Slider step mode: "), (int)SLIDER_STEP_MODE);
+    printi(F("Pan angle: "), panStepsToDegrees(stepper_pan.currentPosition()), 3, F("º\n"));
+    printi(F("Tilt angle: "), tiltStepsToDegrees(stepper_tilt.currentPosition()), 3, F("º\n"));
+    printi(F("Slider position: "), sliderStepsToMillimetres(stepper_slider.currentPosition()), 3, F("mm\n"));
+    printi(F("Pan max steps/s: "), stepper_pan.maxSpeed());
+    printi(F("Tilt max steps/s: "), stepper_tilt.maxSpeed());
+    printi(F("Slider max steps/s: "), stepper_slider.maxSpeed());
+    printi(F("Pan max speed: "), panStepsToDegrees(stepper_pan.maxSpeed()), 3, F("º/s\n"));
+    printi(F("Tilt max speed: "), tiltStepsToDegrees(stepper_tilt.maxSpeed()), 3, F("º/s\n"));
+    printi(F("Slider max speed: "), sliderStepsToMillimetres(stepper_slider.maxSpeed()), 3, F("mm/s\n"));
+    printi(F("Slider steps per ball: "), SLIDER_STEPS_PER_BALL, 3, F("\n"));
+    printi(F("Ball feeder on: "), (int)feeder_enabled);
+    printi(F("Ball feeder pause: "), feeder_pause_ms, F("ms\n"));
+    printi(F("Pan sweep on: "), (int)pan_sweep_enabled);
+    printi(F("Pan sweep pause: "), pan_sweep_dwell_ms, F("ms\n"));
+    printi(F("Version: "));
+    printi(F(VERSION_NUMBER));
+    printi(F("\n"));
+    printi(F("---EEPROM---\n"));
+    Settings saved;
+    if(readSavedSettings(&saved)){
+        printSettings(saved);
+    }
+    else{
+        printi(F("No valid saved settings.\n"));
+    }
+    printi(F("-------\n"));
+}
 
-            sliderMotorIsRunning = false;
-            sliderPhaseStart = currentTime;
-        }
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+/* Serial commands                                                                                                                                        */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
+static void handleFeederCommand(long pauseMs){
+    if(pauseMs <= 0){
+        stopFeeder();
+        printi(F("Slider stopped.\n"));
+        return;
+    }
+    if(pauseMs > MAX_FEEDER_PAUSE_MS) pauseMs = MAX_FEEDER_PAUSE_MS;
+    startFeeder((unsigned long)pauseMs);
+    printi(F("Slider pause: "), (unsigned long)pauseMs, F(" ms\n"));
+}
+
+//Sweep format: three position flags (left, centre, right: '0' = stop there, 'x' = skip it) then the pause in seconds, e.g. "0x05".
+static bool parsePanSweep(const char *value, bool positionsEnabled[3], long *dwellSeconds){
+    size_t length = strlen(value);
+    if(length < 4) return false;
+    for(uint8_t i = 0; i < 3; i++){
+        if(value[i] != '0' && value[i] != 'x') return false;
+        positionsEnabled[i] = (value[i] == '0');
+    }
+    for(size_t i = 3; i < length; i++){
+        if(value[i] < '0' || value[i] > '9') return false;
+    }
+    *dwellSeconds = atol(&value[3]);
+    return true;
+}
+
+static void handlePanCommand(const char *value){
+    if(strcmp(value, "0") == 0){
+        stopPanSweep();
+        printi(F("Pan sweep stopped.\n"));
         return;
     }
 
-    // Check whether the complete OFF pause has finished
-    bool pauseFinished =
-        sliderFirstMovePending ||
-        (currentTime - sliderPhaseStart >= sliderBallPauseMs);
-
-    if (!pauseFinished) return;
-
-    // Complete the previous turret cycle
-    if (sliderCycleInProgress)
-    {
-        sliderCycleInProgress = false;
-    }
-
-    // Do not begin another turret cycle while pan is waiting
-    if (panSweepMovePending || panManualMovePending) return;
-
-    // Never run the turret while pan is moving
-    if (!panStopped) return;
-
-    // Start the next complete turret cycle
-    setMotor(M3_IN1, M3_IN2, SLIDER_FIXED_PWM);
-
-    sliderMotorIsRunning = true;
-    sliderCycleInProgress = true;
-    sliderFirstMovePending = false;
-
-    sliderPhaseStart = currentTime;
-}
-
-void queuePanSweepMove(long steps, PanSweepState nextState)
-{
-    panSweepPendingSteps = steps;
-    panSweepPendingArrivalState = nextState;
-
-    panSweepMovePending = true;
-    panSweepDelayStarted = false;
-}
-
-
-void buildPanSweepRoute()
-{
-    panSweepRouteCount = 0;
-
-    // Left
-    if (panSweepPositionEnabled[0])
-        panSweepRoute[panSweepRouteCount++] = 0;
-
-    // Center
-    if (panSweepPositionEnabled[1])
-        panSweepRoute[panSweepRouteCount++] = 1;
-
-    // Right
-    if (panSweepPositionEnabled[2])
-        panSweepRoute[panSweepRouteCount++] = 2;
-}
-
-// --------------------------------------------------
-// Start automatic pan sweep
-// --------------------------------------------------
-
-void startPanSweep(unsigned long dwellMs)
-{
-    panSweepDwellMs = dwellMs;
-
-    if (panSweepEnabled) return;
-
-    buildPanSweepRoute();
-
-    if (panSweepRouteCount == 0)
-        return;
-
-    panSweepEnabled = true;
-
-    panSweepRouteIndex = 0;
-    panSweepDirection = 1;
-
-    panSweepState = PAN_SWEEP_IDLE;
-
-    // Position mapping:
-    // Left   = -400
-    // Center = 0
-    // Right  = +400
-
-    long targetPosition =
-        ((long)panSweepRoute[0] - 1L) * 400L;
-
-    long movement =
-        targetPosition - stepper_pan.targetPosition();
-
-    // Initial movement uses the existing turret queue
-    queuePanSweepMove(
-        movement,
-        PAN_SWEEP_ARRIVE_POSITION
-    );
-}
-
-
-// --------------------------------------------------
-// Stop automatic pan sweep
-// --------------------------------------------------
-void stopPanSweep()
-{
-    panSweepEnabled = false;
-    panSweepState = PAN_SWEEP_IDLE;
-
-    panSweepMovePending = false;
-    panSweepDelayStarted = false;
-
-    stepper_pan.stop();
-}
-
-
-// --------------------------------------------------
-// Update automatic pan sweep
-// Call continuously from mainLoop()
-// --------------------------------------------------
-
-void updatePanSweep()
-{
-    if (!panSweepEnabled) return;
-
-    unsigned long currentTime = millis();
-
-    // Wait until the current pan movement finishes
-    if (stepper_pan.distanceToGo() != 0 ||
-        stepper_pan.speed() != 0.0) return;
-
-
-    // --------------------------------------------------
-    // EXISTING TURRET QUEUE AND WAITING LOGIC
-    // --------------------------------------------------
-
-    if (panSweepMovePending)
-    {
-        // Wait for complete turret cycle
-        if (sliderCycleInProgress)
-        {
-            panSweepDelayStarted = false;
-            return;
+    bool positionsEnabled[3];
+    long dwellSeconds = 0;
+    if(parsePanSweep(value, positionsEnabled, &dwellSeconds)){
+        if(dwellSeconds > 0 && (positionsEnabled[0] || positionsEnabled[1] || positionsEnabled[2])){
+            if(dwellSeconds > MAX_PAN_SWEEP_DWELL_S) dwellSeconds = MAX_PAN_SWEEP_DWELL_S;
+            startPanSweep(positionsEnabled, (unsigned long)dwellSeconds * 1000UL);
+            printi(F("Pan sweep configured. Pause: "), dwellSeconds, F(" seconds.\n"));
         }
-
-        // Start additional 150 ms delay
-        if (!panSweepDelayStarted)
-        {
-            panSweepMoveDelayStart = currentTime;
-            panSweepDelayStarted = true;
-            return;
+        else{
+            printi(F("Invalid pan sweep command.\n"));
         }
-
-        if (currentTime - panSweepMoveDelayStart <
-            PAN_AFTER_TURRET_DELAY_MS)
-        {
-            return;
-        }
-
-        // Final safety check
-        if (sliderCycleInProgress)
-        {
-            panSweepDelayStarted = false;
-            return;
-        }
-
-        // Execute queued movement
-        long movement = panSweepPendingSteps;
-
-        panSweepState = panSweepPendingArrivalState;
-
-        panSweepMovePending = false;
-        panSweepDelayStarted = false;
-
-        panMoveSteps(movement);
-
         return;
     }
 
+    //Manual relative move (p400, p-400): cancels the automatic sweep
+    long steps = atol(value);
+    cancelPanSweep();
+    panMoveSteps(steps);
+    printi(F("Manual pan movement: "), steps, F(" steps\n"));
+}
 
-    // --------------------------------------------------
-    // GENERALIZED POSITION SEQUENCE
-    // --------------------------------------------------
+static void handleCommand(char instruction, const char *value){
+    long valueInt = atol(value);
+    float valueFloat = atof(value);
 
-    switch (panSweepState)
-    {
-        case PAN_SWEEP_IDLE:
-        {
-            // Nothing to do
+    switch(instruction){
+        case INSTRUCTION_SLIDER_FEED:{
+            handleFeederCommand(valueInt);
         }
         break;
-
-
-        case PAN_SWEEP_ARRIVE_POSITION:
-        {
-            // Start dwell timer after reaching position
-            panSweepTimer = currentTime;
-
-            panSweepState = PAN_SWEEP_WAIT_POSITION;
+        case INSTRUCTION_DC_MOTOR_1_SPEED:{
+            setDcMotor(DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, valueInt);
         }
         break;
-
-
-        case PAN_SWEEP_WAIT_POSITION:
-        {
-            // Wait configured time at current position
-            if (currentTime - panSweepTimer >= panSweepDwellMs)
-            {
-                // Only one position enabled
-                if (panSweepRouteCount <= 1)
-                {
-                    panSweepTimer = currentTime;
-                    return;
-                }
-
-                // Reverse direction at right endpoint
-                if (panSweepDirection > 0 &&
-                    panSweepRouteIndex >= panSweepRouteCount - 1)
-                {
-                    panSweepDirection = -1;
-                }
-
-                // Reverse direction at left endpoint
-                else if (panSweepDirection < 0 &&
-                         panSweepRouteIndex <= 0)
-                {
-                    panSweepDirection = 1;
-                }
-
-                // Select next enabled position
-                panSweepRouteIndex += panSweepDirection;
-
-                // Convert selected position into steps
-                long targetPosition =
-                    ((long)panSweepRoute[panSweepRouteIndex] - 1L) * 400L;
-
-                // Calculate relative movement
-                long movement =
-                    targetPosition - stepper_pan.targetPosition();
-
-                // Queue next pan movement
-                queuePanSweepMove(
-                    movement,
-                    PAN_SWEEP_ARRIVE_POSITION
-                );
+        case INSTRUCTION_DC_MOTOR_2_SPEED:{
+            setDcMotor(DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, valueInt);
+        }
+        break;
+        case INSTRUCTION_PAN_MOVE:{
+            handlePanCommand(value);
+        }
+        break;
+        case INSTRUCTION_TILT_MOVE:{
+            tiltMoveSteps(valueInt);
+        }
+        break;
+        case INSTRUCTION_SET_HOME:{
+            stepper_pan.setCurrentPosition(0);
+            stepper_tilt.setCurrentPosition(0);
+            if(!feeder_moving){
+                stepper_slider.setCurrentPosition(0); //Never cut a turret move short
             }
         }
         break;
+        case INSTRUCTION_ENABLE:{
+            toggleSteppersEnabled();
+        }
+        break;
+        case INSTRUCTION_STEP_MODE:{
+            setPanTiltStepMode(valueInt);
+        }
+        break;
+        case INSTRUCTION_SET_PAN_SPEED:{
+            if(isValidSpeed(valueFloat)){
+                settings.panMaxSpeed = valueFloat;
+                stepper_pan.setMaxSpeed(panDegreesToSteps(valueFloat));
+                printi(F("Max pan speed: "), valueFloat, 1, F(" º/s.\n"));
+            }
+            else{
+                printi(F("Invalid pan speed.\n"));
+            }
+        }
+        break;
+        case INSTRUCTION_SET_TILT_SPEED:{
+            if(isValidSpeed(valueFloat)){
+                settings.tiltMaxSpeed = valueFloat;
+                stepper_tilt.setMaxSpeed(tiltDegreesToSteps(valueFloat));
+                printi(F("Max tilt speed: "), valueFloat, 1, F(" º/s.\n"));
+            }
+            else{
+                printi(F("Invalid tilt speed.\n"));
+            }
+        }
+        break;
+        case INSTRUCTION_SET_SLIDER_SPEED:{
+            if(isValidSpeed(valueFloat)){
+                settings.sliderMaxSpeed = valueFloat;
+                stepper_slider.setMaxSpeed(sliderMillimetresToSteps(valueFloat));
+                printi(F("Max slider speed: "), valueFloat, 1, F(" mm/s.\n"));
+            }
+            else{
+                printi(F("Invalid slider speed.\n"));
+            }
+        }
+        break;
+        case INSTRUCTION_INVERT_PAN:{
+            setPanInverted(valueInt != 0);
+        }
+        break;
+        case INSTRUCTION_INVERT_TILT:{
+            setTiltInverted(valueInt != 0);
+        }
+        break;
+        case INSTRUCTION_INVERT_SLIDER:{
+            setSliderInverted(valueInt != 0);
+        }
+        break;
+        case INSTRUCTION_SAVE_TO_EEPROM:{
+            saveSettings();
+            printi(F("Saved to EEPROM.\n"));
+        }
+        break;
+        case INSTRUCTION_DEBUG_STATUS:{
+            debugReport();
+        }
+        break;
     }
 }
 
-
-
-// --------------------------------------------------
-// Set both motors
-// --------------------------------------------------
-void setMotors(int motor1Speed, int motor2Speed, int motor3Speed)
-{
-  setMotor(M1_IN1, M1_IN2, motor1Speed);
-  setMotor(M2_IN1, M2_IN2, motor2Speed);
-  setMotor(M3_IN1, M3_IN2, motor3Speed);
+static void executeCommand(void){
+    char instruction = command_instruction;
+    command_instruction = 0;
+    while(command_value_length > 0 && command_value[command_value_length - 1] == ' '){
+        command_value[--command_value_length] = '\0';
+    }
+    handleCommand(instruction, command_value);
 }
 
-/*
-void setSliderRunning(bool state){
-    sliderRunning = state;    
-    if(state){
-    stepper_slider.setSpeed(sliderMillimetresToSteps(sliderRunSpeed));
+//Reads whatever has arrived without waiting, so the motors keep running while a command comes in.
+static void pollSerial(unsigned long now){
+    while(Serial.available() > 0){
+        char c = (char)Serial.read();
+
+        if(command_skip_bytes > 0){
+            command_skip_bytes--;
+        }
+        else if(command_instruction == 0){
+            if(c == INSTRUCTION_BYTES_SLIDER_PAN_TILT_SPEED){
+                command_skip_bytes = LEGACY_PACKET_BYTES;
+                command_start_ms = now;
+            }
+            else if(c != '\r' && c != '\n' && c != ' '){
+                command_instruction = c;
+                command_value_length = 0;
+                command_value[0] = '\0';
+                command_start_ms = now;
+            }
+        }
+        else if(c == '\r' || c == '\n'){
+            executeCommand();
+        }
+        else if(command_value_length < MAX_STRING_LENGTH){
+            command_value[command_value_length++] = c;
+            command_value[command_value_length] = '\0';
+        }
     }
-    else{
-        stepper_slider.setSpeed(0);
+
+    if(command_skip_bytes > 0 && now - command_start_ms >= LEGACY_PACKET_TIMEOUT_MS){
+        command_skip_bytes = 0; //Incomplete packet
+    }
+    if(command_instruction != 0 && now - command_start_ms >= SERIAL_COMMAND_WINDOW_MS){
+        executeCommand();
     }
 }
-*/
-
-
-
-
-AccelStepper stepper_pan = AccelStepper(1, PIN_STEP_PAN, PIN_DIRECTION_PAN);
-AccelStepper stepper_tilt = AccelStepper(1, PIN_STEP_TILT, PIN_DIRECTION_TILT);
-AccelStepper stepper_slider = AccelStepper(1, PIN_STEP_SLIDER, PIN_DIRECTION_SLIDER);
-
-MultiStepper multi_stepper;
-
-KeyframeElement keyframe_array[KEYFRAME_ARRAY_LENGTH];
-
-int keyframe_elements = 0;
-int current_keyframe_index = -1;
-char stringText[MAX_STRING_LENGTH + 1];
-float pan_steps_per_degree = (200.0 * EIGHTH_STEP * PAN_GEAR_RATIO) / 360.0; //Stepper motor has 200 steps per 360 degrees
-float tilt_steps_per_degree = (200.0 * EIGHTH_STEP * TILT_GEAR_RATIO) / 360.0; //Stepper motor has 200 steps per 360 degrees
-float slider_steps_per_millimetre = (200.0 * EIGHTH_STEP) / (20 * 2); //Stepper motor has 200 steps per 360 degrees, the timing pully has 20 teeth and the belt has a pitch of 2mm
-
-int step_mode = EIGHTH_STEP;
-bool enable_state = true;
-float hall_pan_offset_degrees = 0;
-float hall_tilt_offset_degrees = 0;
-byte invert_pan = 0;
-byte invert_tilt = 0;
-byte invert_slider = 0;
-byte enable_homing = 0;
-float pan_max_speed = 2000; //degrees/second
-float tilt_max_speed = 2000; //degrees/second
-float slider_max_speed = 100; //mm/second
-long target_position[3];
-float degrees_per_picture = 0.5;
-unsigned long delay_ms_between_pictures = 1000;
-FloatCoordinate intercept;
 
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
+/* Setup and main loop                                                                                                                                    */
+/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 void initPanTilt(void){
     Serial.begin(BAUD_RATE);
@@ -539,825 +765,52 @@ void initPanTilt(void){
     pinMode(PIN_MS2, OUTPUT);
     pinMode(PIN_MS3, OUTPUT);
     pinMode(PIN_ENABLE, OUTPUT);
-    pinMode(PIN_DIRECTION_PAN, OUTPUT);
-    pinMode(PIN_STEP_PAN, OUTPUT);
-    pinMode(PIN_DIRECTION_TILT, OUTPUT);
-    pinMode(PIN_STEP_TILT, OUTPUT);
-    pinMode(PIN_DIRECTION_SLIDER, OUTPUT);
-    pinMode(PIN_STEP_SLIDER, OUTPUT);
     pinMode(PIN_PAN_HALL, INPUT_PULLUP);
     pinMode(PIN_TILT_HALL, INPUT_PULLUP);
     pinMode(PIN_SLIDER_HALL, INPUT_PULLUP);
     pinMode(PIN_SHUTTER_TRIGGER, OUTPUT);
     digitalWrite(PIN_SHUTTER_TRIGGER, LOW);
-    //FastLED.addLeds<LED_TYPE, PIN_LED_DATA, COLOR_ORDER>(leds, NUM_LEDS);
-    //FastLED.setBrightness(BRIGHTNESS);
-    //LEDS.showColor(CHSV(160, 255, 255)); //Set led to blue
-    saveEEPROM();
-    setEEPROMVariables();
-    setStepMode(step_mode); //steping mode
-    stepper_pan.setMaxSpeed(panDegreesToSteps(pan_max_speed));
-    stepper_tilt.setMaxSpeed(tiltDegreesToSteps(tilt_max_speed));
-    stepper_slider.setMaxSpeed(sliderMillimetresToSteps(slider_max_speed));
-    invertPanDirection(invert_pan);
-    invertTiltDirection(invert_tilt);
-    invertSliderDirection(invert_slider);
-    multi_stepper.addStepper(stepper_pan);
-    multi_stepper.addStepper(stepper_tilt);
-    multi_stepper.addStepper(stepper_slider);
+
+    loadSettings();
+
+    writeStepModePins(settings.panTiltStepMode); //Pan/tilt own the shared pins whenever the slider isn't moving
+    applyPanTiltScaling();
+    stepper_slider.setMaxSpeed(sliderMillimetresToSteps(settings.sliderMaxSpeed));
+    stepper_slider.setAcceleration(sliderMillimetresToSteps(SLIDER_ACCELERATION));
+    setPanInverted(settings.invertPan);
+    setTiltInverted(settings.invertTilt);
+    setSliderInverted(settings.invertSlider);
+
     digitalWrite(PIN_ENABLE, LOW); //Enable the stepper drivers
-    stepper_pan.setAcceleration(panDegreesToSteps(300.0));
-    stepper_tilt.setAcceleration(tiltDegreesToSteps(150.0));
-    stepper_slider.setAcceleration(sliderMillimetresToSteps(50.0));
     enable_state = true;
+
     Wire.begin();
-
     pca.begin();
-
-        // 1 kHz PWM
-    pca.setPWMFreq(1000);
-
-        // Start stopped
-    setMotors(0, 0, 0);
-    //printi(F("Setup complete.\n"));
-    if(enable_homing == 1){
-        printi(F("Beginning homing...\n"));
-        //if(findHome()){
-        //    printi(F("Homing complete.\n"));
-        //}
-        //else{
-        //    stepper_pan.setCurrentPosition(0);
-        //    stepper_tilt.setCurrentPosition(0);
-        //    printi(F("Error finding home position. Current position has been set as home.\n"));
-       // }
-    }
-    //ledBatteryLevel(getBatteryPercentage()); 
+    pca.setPWMFreq(PCA9685_PWM_FREQUENCY);
+    stopDcMotors();
 }
 
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
+void mainLoopIteration(void){
+    unsigned long now = millis();
 
-float boundFloat(float value, float lower, float upper){
-    if(value < lower){
-        value = lower;
-    }
-    else if(value > upper){
-        value = upper;
-    }
-    return value;
-}
+    pollSerial(now);
 
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void serialFlush(void){
-    while(Serial.available() > 0){
-        char c = Serial.read();
-    }
-} 
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void enableSteppers(void){
-    if(enable_state == false){
-        digitalWrite(PIN_ENABLE, LOW); //Enable the stepper drivers
-        enable_state = true;
-        printi(F("Motors enabled.\n"));
+    //Only the motors that own the shared micro-step pins may step
+    if(slider_owns_step_mode_pins){
+        stepper_slider.run();
     }
     else{
-        digitalWrite(PIN_ENABLE, HIGH); //Disabe the stepper drivers
-        enable_state = false;
-        printi(F("Motors disabled.\n"));
-    }
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void setStepMode(int newMode){
-    float stepRatio = (float)newMode / (float)step_mode; //Ratio between the new step mode and the previously set one. 
-    if(newMode == FULL_STEP){
-        digitalWrite(PIN_MS1, LOW);
-        digitalWrite(PIN_MS2, LOW);
-        digitalWrite(PIN_MS3, LOW);    
-    }
-    else if(newMode == HALF_STEP){
-        digitalWrite(PIN_MS1, HIGH);
-        digitalWrite(PIN_MS2, LOW);
-        digitalWrite(PIN_MS3, LOW);    
-    }
-    else if(newMode == QUARTER_STEP){
-        digitalWrite(PIN_MS1, LOW);
-        digitalWrite(PIN_MS2, HIGH);
-        digitalWrite(PIN_MS3, LOW); 
-    }
-    else if(newMode == EIGHTH_STEP){
-        digitalWrite(PIN_MS1, HIGH);
-        digitalWrite(PIN_MS2, HIGH);
-        digitalWrite(PIN_MS3, LOW); 
-    }
-    else if(newMode == SIXTEENTH_STEP){
-        digitalWrite(PIN_MS1, HIGH);
-        digitalWrite(PIN_MS2, HIGH);
-        digitalWrite(PIN_MS3, HIGH); 
-    }
-    else{ //If an invalid step mode was entered.
-        printi(F("Invalid step mode... Enter a 1, 2, 4, 8, 16 for corresponding step mode.\n"));
-        return;
-    }
-    //Scale current step to match the new step mode
-    stepper_pan.setCurrentPosition(stepper_pan.currentPosition() * stepRatio);
-    stepper_tilt.setCurrentPosition(stepper_tilt.currentPosition() * stepRatio);
-    stepper_slider.setCurrentPosition(stepper_slider.currentPosition() * stepRatio);
-
-    pan_steps_per_degree = (200.0 * newMode * PAN_GEAR_RATIO) / 360.0; //Stepper motor has 200 steps per 360 degrees
-    tilt_steps_per_degree = (200.0 * newMode * TILT_GEAR_RATIO) / 360.0; //Stepper motor has 200 steps per 360 degrees
-    slider_steps_per_millimetre = (200.0 * newMode) / (20 * 2); //Stepper motor has 200 steps per 360 degrees, the timing pully has 20 teeth and the belt has a pitch of 2mm
-
-    stepper_pan.setMaxSpeed(panDegreesToSteps(pan_max_speed));
-    stepper_tilt.setMaxSpeed(tiltDegreesToSteps(tilt_max_speed));
-    stepper_slider.setMaxSpeed(sliderMillimetresToSteps(slider_max_speed));
-    stepper_pan.setAcceleration(panDegreesToSteps(300.0));
-    stepper_tilt.setAcceleration(tiltDegreesToSteps(150.0));
-    stepper_slider.setAcceleration(sliderMillimetresToSteps(50.0));
-    step_mode = newMode;
-    printi(F("Set to "), step_mode, F(" step mode.\n"));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
-
-void panJogDegrees(float jogAngle){
-    //target_position[0] = panDegreesToSteps(jogAngle);
-    //multi_stepper.moveTo(target_position);
-    stepper_pan.moveTo(panDegreesToSteps(jogAngle));
-}
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void tiltJogDegrees(float jogAngle){
-    //target_position[1] = tiltDegreesToSteps(jogAngle);
-    //multi_stepper.moveTo(target_position);
-    stepper_tilt.moveTo(tiltDegreesToSteps(jogAngle));
-}
-
-void panMoveSteps(long stepIncrement)
-{
-    long newTarget =
-        stepper_pan.targetPosition() + stepIncrement;
-
-    stepper_pan.moveTo(newTarget);
-}
-
-// Relative Tilt movement.
-void tiltMoveSteps(long stepIncrement)
-{
-    long newTarget =
-        stepper_tilt.targetPosition() - stepIncrement;
-
-    stepper_tilt.moveTo(newTarget);
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float panDegreesToSteps(float angle){
-    return pan_steps_per_degree * angle;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float tiltDegreesToSteps(float angle){
-    return tilt_steps_per_degree * angle;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-long sliderMillimetresToSteps(float mm){
-    return mm * slider_steps_per_millimetre;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float sliderStepsToMillimetres(long steps){
-    return steps / slider_steps_per_millimetre;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-//void sliderMoveTo(float mm){
-//    target_position[2] = sliderMillimetresToSteps(mm);
-//    multi_stepper.moveTo(target_position);
-//}
-
-void sliderMoveTo(float mm){
-    printi(F("SLIDER COMMAND = "));
-    printi(mm, 3, F(" mm\n"));
-
-    //target_position[2] = sliderMillimetresToSteps(mm);
-
-    //printi(F("TARGET STEPS = "));
-    //printi(target_position[2], F("\n"));
-
-    //multi_stepper.moveTo(target_position);
-    stepper_slider.moveTo(sliderMillimetresToSteps(mm));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void printKeyframeElements(void){
-    printi(F("---Keyframes---\n"));
-    printi(F("Keyframe index: "), current_keyframe_index, F("\n"));
-    for(int row = 0; row < keyframe_elements; row++){
-        printi(F(""), row, F("\t|"));
-        printi(F(" Pan: "), panStepsToDegrees(keyframe_array[row].panStepCount), 3, F("º\t"));
-        printi(F("Tilt: "), tiltStepsToDegrees(keyframe_array[row].tiltStepCount), 3, F("º\t"));
-        printi(F("Slider: "), sliderStepsToMillimetres(keyframe_array[row].sliderStepCount), 3, F("mm\t"));
-        printi(F("Pan Speed: "), panStepsToDegrees(keyframe_array[row].panSpeed), 3, F(" º/s\t"));
-        printi(F("Tilt Speed: "), tiltStepsToDegrees(keyframe_array[row].tiltSpeed), 3, F(" º/s\t"));  
-        printi(F("Slider Speed: "), sliderStepsToMillimetres(keyframe_array[row].sliderSpeed), 3, F(" mm/s\t"));      
-        printi(F("Delay: "), keyframe_array[row].msDelay, F("ms |\n"));    
-    }
-    printi(F("\n"));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void debugReport(void){
-    printi(F("---Status---\n"));
-    printi(F("Enable state: "), enable_state);
-    printi(F("Step Mode: "), step_mode);
-
-    printi(F("Pan angle: "), panStepsToDegrees(stepper_pan.currentPosition()), 3, F("º\n"));
-    printi(F("Tilt angle: "), tiltStepsToDegrees(stepper_tilt.currentPosition()), 3, F("º\n")); 
-    printi(F("Slider position: "), sliderStepsToMillimetres(stepper_slider.currentPosition()), 3, F("mm\n")); 
-
-    printi(F("Pan max steps/s: "), stepper_pan.maxSpeed());
-    printi(F("Tilt max steps/s: "), stepper_tilt.maxSpeed());
-    printi(F("Slider max steps/s: "), stepper_slider.maxSpeed());
-    printi(F("Pan max speed: "), panStepsToDegrees(stepper_pan.maxSpeed()), 3, F("º/s\n"));
-    printi(F("Tilt max speed: "), tiltStepsToDegrees(stepper_tilt.maxSpeed()), 3, F("º/s\n"));
-    printi(F("Slider max speed: "), sliderStepsToMillimetres(stepper_slider.maxSpeed()), 3, F("mm/s\n"));        
-
-    printi(F("Homing on start-up: "), enable_homing);    
-    printi(F("Angle between pictures: "), degrees_per_picture, 3, F("º\n"));
-    printi(F("Panoramiclapse delay between pictures: "), delay_ms_between_pictures, F("ms\n"));   
-    printi(F("Version: "));
-    printi(F(VERSION_NUMBER));
-    printi(F("\n"));
-    printEEPROM();
-    printKeyframeElements();
-    printi(F("-------\n"));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-int setTargetPositions(float panDeg, float tiltDeg){
-    target_position[0] = panDegreesToSteps(panDeg);
-    target_position[1] = tiltDegreesToSteps(tiltDeg);
-    multi_stepper.moveTo(target_position); 
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-int setTargetPositions(float panDeg, float tiltDeg, float sliderMillimetre){
-    target_position[0] = panDegreesToSteps(panDeg);
-    target_position[1] = tiltDegreesToSteps(tiltDeg);
-    target_position[2] = sliderMillimetresToSteps(sliderMillimetre);
-    multi_stepper.moveTo(target_position); 
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float panStepsToDegrees(long steps){
-    return steps / pan_steps_per_degree;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float panStepsToDegrees(float steps){
-    return steps / pan_steps_per_degree;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float tiltStepsToDegrees(long steps){
-    return steps / tilt_steps_per_degree;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-float tiltStepsToDegrees(float steps){
-    return steps / tilt_steps_per_degree;
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void invertPanDirection(bool invert){
-    printi(F("Pan inversion: "), invert);
-    invert_pan = invert;
-    stepper_pan.setPinsInverted(invert, false, false);
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void invertTiltDirection(bool invert){
-    printi(F("Tilt inversion: "), invert);
-    invert_tilt = invert;
-    stepper_tilt.setPinsInverted(invert, false, false);
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void invertSliderDirection(bool invert){
-    printi(F("Slider inversion: "), invert);
-    invert_slider = invert;
-    stepper_slider.setPinsInverted(invert, false, false);
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void saveEEPROM(void){
-    EEPROM.put(EEPROM_ADDRESS_ENABLE_HOMING, enable_homing);
-    EEPROM.put(EEPROM_ADDRESS_MODE, step_mode);
-    EEPROM.put(EEPROM_ADDRESS_PAN_MAX_SPEED, pan_max_speed);
-    EEPROM.put(EEPROM_ADDRESS_TILT_MAX_SPEED, tilt_max_speed);
-    EEPROM.put(EEPROM_ADDRESS_SLIDER_MAX_SPEED, slider_max_speed);
-    EEPROM.put(EEPROM_ADDRESS_HALL_PAN_OFFSET, hall_pan_offset_degrees);
-    EEPROM.put(EEPROM_ADDRESS_HALL_TILT_OFFSET, hall_tilt_offset_degrees);
-    EEPROM.put(EEPROM_ADDRESS_INVERT_PAN, invert_pan);
-    EEPROM.put(EEPROM_ADDRESS_INVERT_TILT, invert_tilt);    
-    EEPROM.put(EEPROM_ADDRESS_INVERT_SLIDER, invert_slider);      
-    EEPROM.put(EEPROM_ADDRESS_DEGREES_PER_PICTURE, degrees_per_picture);
-    EEPROM.put(EEPROM_ADDRESS_PANORAMICLAPSE_DELAY, delay_ms_between_pictures);
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void printEEPROM(void){
-    int itemp;
-    float ftemp;
-    long ltemp;
-    printi(F("---EEPROM---\n"));
-    EEPROM.get(EEPROM_ADDRESS_MODE, itemp);
-    printi(F("Step mode: "), itemp, F("\n"));
-    EEPROM.get(EEPROM_ADDRESS_PAN_MAX_SPEED, ftemp);
-    printi(F("Pan max speed: "), ftemp, 3, F("º/s\n"));
-    EEPROM.get(EEPROM_ADDRESS_TILT_MAX_SPEED, ftemp);
-    printi(F("Tilt max speed: "), ftemp, 3, F("º/s\n"));
-    EEPROM.get(EEPROM_ADDRESS_SLIDER_MAX_SPEED, ftemp);
-    printi(F("Slider max speed: "), ftemp, 3, F("mm/s\n")); 
-    EEPROM.get(EEPROM_ADDRESS_HALL_PAN_OFFSET, ftemp);
-    printi(F("Pan Hall offset: "), ftemp, 3, F("º\n"));
-    EEPROM.get(EEPROM_ADDRESS_HALL_TILT_OFFSET, ftemp);
-    printi(F("Tilt Hall offset: "), ftemp, 3, F("º\n"));
-    EEPROM.get(EEPROM_ADDRESS_DEGREES_PER_PICTURE, ftemp);
-    printi(F("Angle between pictures: "), ftemp, 3, F(" º\n"));
-    EEPROM.get(EEPROM_ADDRESS_PANORAMICLAPSE_DELAY, ltemp);
-    printi(F("Delay between pictures: "), ltemp, F("ms\n"));   
-    printi(F("Pan invert: "), EEPROM.read(EEPROM_ADDRESS_INVERT_PAN));
-    printi(F("Tilt invert: "), EEPROM.read(EEPROM_ADDRESS_INVERT_TILT));
-    printi(F("Slider invert: "), EEPROM.read(EEPROM_ADDRESS_INVERT_SLIDER)); 
-    printi(F("Homing on start-up: "), EEPROM.read(EEPROM_ADDRESS_ENABLE_HOMING));
-    printi(F("\n"));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void setEEPROMVariables(void){
-    EEPROM.get(EEPROM_ADDRESS_MODE, step_mode);
-    EEPROM.get(EEPROM_ADDRESS_PAN_MAX_SPEED, pan_max_speed);
-    EEPROM.get(EEPROM_ADDRESS_TILT_MAX_SPEED, tilt_max_speed);
-    EEPROM.get(EEPROM_ADDRESS_SLIDER_MAX_SPEED, slider_max_speed);
-    EEPROM.get(EEPROM_ADDRESS_HALL_PAN_OFFSET, hall_pan_offset_degrees);
-    EEPROM.get(EEPROM_ADDRESS_HALL_TILT_OFFSET, hall_tilt_offset_degrees);
-    EEPROM.get(EEPROM_ADDRESS_DEGREES_PER_PICTURE, degrees_per_picture);
-    EEPROM.get(EEPROM_ADDRESS_PANORAMICLAPSE_DELAY, delay_ms_between_pictures);    
-    invert_pan = EEPROM.read(EEPROM_ADDRESS_INVERT_PAN);
-    invert_tilt = EEPROM.read(EEPROM_ADDRESS_INVERT_TILT);
-    invert_slider = EEPROM.read(EEPROM_ADDRESS_INVERT_SLIDER);
-    enable_homing = EEPROM.read(EEPROM_ADDRESS_ENABLE_HOMING);
-    printi(F("EEPROM values set.\n"));
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void toggleAutoHoming(void){
-    if(enable_homing == 0){
-        enable_homing = 1;
-        printi(F("Homing enabled.\n"));
-    }
-    else{
-        enable_homing = 0;
-        printi(F("Homing disabled.\n"));
-    }
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void serialData(void){
-    char instruction = Serial.read();
-    if(instruction == INSTRUCTION_BYTES_SLIDER_PAN_TILT_SPEED){
-        int count = 0;
-        while(Serial.available() < 6){//Wait for 6 bytes to be available. Breaks after ~20ms if bytes are not received.
-                delayMicroseconds(500); 
-                count++;
-                if(count > 100){
-                    serialFlush();//Clear the serial buffer
-                    break;   
-                }
-            }
-            int sliderStepSpeed = (Serial.read() << 8) + Serial.read(); 
-            int panStepSpeed = (Serial.read() << 8) + Serial.read(); 
-            int tiltStepSpeed = (Serial.read() << 8) + Serial.read(); 
-
-            stepper_slider.setSpeed(sliderStepSpeed);
-            stepper_pan.setSpeed(panStepSpeed);
-            stepper_tilt.setSpeed(tiltStepSpeed);
-            stepper_slider.runSpeed();
-            stepper_pan.runSpeed();
-            stepper_tilt.runSpeed();
-    }
-    
-    delay(20); //wait to make sure all data in the serial message has arived
-    //ledBatteryLevel(getBatteryPercentage()); 
-    memset(&stringText[0], 0, sizeof(stringText)); //clear the array
-    while(Serial.available()){//set elemetns of stringText to the serial values sent
-        char digit = Serial.read(); //read in a char
-        strncat(stringText, &digit, 1); //add digit to the end of the array
-    }
-    serialFlush();//Clear any excess data in the serial buffer
-    int serialCommandValueInt = atoi(stringText); //converts stringText to an int
-    float serialCommandValueFloat = atof(stringText); //converts stringText to a float
-    if(instruction == 'G' && stringText[0] == 0) return;//For the bluetooth issue of it sending data when it connects...
-    switch(instruction){
-        case INSTRUCTION_SLIDER_HOME:{
-            //sliderHoming();
-        }
-        break;
-        case INSTRUCTION_SLIDER_MILLIMETRES:{
-            //sliderMoveTo(serialCommandValueFloat);
-            //stepper_slider.setSpeed(sliderMillimetresToSteps(serialCommandValueFloat));
-            //setMotor(M3_IN1, M3_IN2, serialCommandValueFloat);
-            //startSliderIndexing((int)serialCommandValueFloat);
-            
-            if (serialCommandValueInt <= 0)
-            {
-                stopSliderIndexing();
-
-                printi(F("Slider stopped.\n"));
-            }
-            else
-            {
-                sliderBallPauseMs = constrain(
-                    serialCommandValueInt,
-                    0,
-                    30000
-                );
-
-                startSliderIndexing();
-
-                printi(F("Slider pause: "),
-                    sliderBallPauseMs,
-                    F(" ms\n"));
-            }
-
-        }
-        break;
-        case INSTRUCTION_DELAY_BETWEEN_PICTURES:{
-            //delay_ms_between_pictures = serialCommandValueFloat;
-            setMotor(M2_IN1, M2_IN2, serialCommandValueFloat);
-            //printi(F("Delay between pictures: "), delay_ms_between_pictures, F("ms\n"));
-        }
-        break;
-        case INSTRUCTION_ANGLE_BETWEEN_PICTURES:{
-            //degrees_per_picture = serialCommandValueFloat;
-            //dcmotor1speed(serialCommandValueFloat);
-            //printi(F("dc motor 1 speed: "), serialCommandValueFloat, 3, F("º\n"));
-            //degrees_per_picture = serialCommandValueFloat;
-            setMotor(M1_IN1, M1_IN2, serialCommandValueFloat);
-            //setMotor(M2_IN1, M2_IN2, motor2Speed);
-            //setMotors(MOTOR1_SPEED, motor2Speed);
-            //printi(F("Degrees per picture: "), degrees_per_picture, 3, F("º\n"));
-        }
-        break;     
-        case INSTRUCTION_PANORAMICLAPSE:{
-            printi(F("Starting panorama.\n"));
-           // panoramiclapse(degrees_per_picture, delay_ms_between_pictures, 1);
-            printi(F("Finished\n"));
-        }
-        break;
-        case INSTRUCTION_TIMELAPSE:{
-            printi(F("Starting timelapse with "), serialCommandValueInt, F(" pics\n"));
-            printi(F(""), delay_ms_between_pictures, F("ms between pics\n"));
-            //timelapse(serialCommandValueInt, delay_ms_between_pictures);
-            printi(F("Finished\n"));
-        }
-        break;
-//        case INSTRUCTION_SCALE_PAN_SPEED:{
-//            scaleMovesArrayPanMaxSpeed(panDegreesToSteps(serialCommandValueFloat));
-//        }
-//        break;
-//        case INSTRUCTION_SCALE_TILT_SPEED:{
-//            scaleMovesArrayTiltMaxSpeed(tiltDegreesToSteps(serialCommandValueFloat));
-//        }
-//        break;
-        case INSTRUCTION_TRIGGER_SHUTTER:{
-            //triggerCameraShutter();
-        }
-        break;
-        case INSTRUCTION_AUTO_HOME:{
-            //printi(F("Beginning homing.\n"));
-            //if(findHome()){
-            //    printi(F("Homing complete.\n"));
-            //}
-            //else{
-            //    stepper_pan.setCurrentPosition(0);
-            //    stepper_tilt.setCurrentPosition(0);
-            //    stepper_slider.setCurrentPosition(0);
-            //    setTargetPositions(0, 0, 0);
-            //    printi(F("Error homing. Current position has been set as home.\n"));
-            //}
-        }
-        break;
-        case INSTRUCTION_TOGGLE_HOMING:{
-            toggleAutoHoming();
-        }
-        break;
-        case INSTRUCTION_SET_PAN_HALL_OFFSET:{
-            hall_pan_offset_degrees = serialCommandValueFloat;
-            printi(F("Pan Hall offset: "), hall_pan_offset_degrees, 3, F("º\n"));
-        }
-        break;
-        case INSTRUCTION_SET_TILT_HALL_OFFSET:{
-            hall_tilt_offset_degrees = serialCommandValueFloat;
-            printi(F("Tilt Hall offset: "), hall_tilt_offset_degrees, 3, F("º\n"));
-        }
-        break;
-         case INSTRUCTION_INVERT_SLIDER:{
-            invertSliderDirection(serialCommandValueInt);
-        }
-        break;
-        case INSTRUCTION_INVERT_TILT:{
-            invertTiltDirection(serialCommandValueInt);
-        }
-        break;
-        case INSTRUCTION_INVERT_PAN:{
-            invertPanDirection(serialCommandValueInt);
-        }
-        break;
-        case INSTRUCTION_SAVE_TO_EEPROM:{
-            saveEEPROM();
-            printi(F("Saved to EEPROM.\n"));
-        }
-        break;
-        case INSTRUCTION_ADD_POSITION:{
-            //addPosition();
-        }
-        break;
-        case INSTRUCTION_STEP_FORWARD:{
-            //moveToIndex(current_keyframe_index + 1);
-            printi(F("Index: "), current_keyframe_index, F("\n"));
-        }
-        break;
-        case INSTRUCTION_STEP_BACKWARD:{
-            //moveToIndex(current_keyframe_index - 1);
-            printi(F("Index: "), current_keyframe_index, F("\n"));
-        }
-        break;
-        case INSTRUCTION_JUMP_TO_START:{
-            //gotoFirstKeyframe();
-            printi(F("Index: "), current_keyframe_index, F("\n"));
-        }
-        break;
-        case INSTRUCTION_JUMP_TO_END:{
-            //gotoLastKeyframe();
-            printi(F("Index: "), current_keyframe_index, F("\n"));
-        }
-        break;
-        case INSTRUCTION_EDIT_ARRAY:{
-            //editKeyframe();
-        }
-        break;
-        case INSTRUCTION_ADD_DELAY:{
-            //addDelay(serialCommandValueInt);
-        }
-        break;
-        case INSTRUCTION_CLEAR_ARRAY:{
-            //clearKeyframes();
-        }
-        break;
-        case INSTRUCTION_EXECUTE_MOVES:{
-            //executeMoves(serialCommandValueInt);
-        }
-        break;      
-//        case INSTRUCTION_PAN_RUN_SPEED:{
-//            stepper_pan.setSpeed(panDegreesToSteps(serialCommandValueFloat));
-//            stepper_pan.runSpeed();
-//        }
-//        break;
-//        case INSTRUCTION_TILT_RUN_SPEED:{
-//            stepper_tilt.setSpeed(tiltDegreesToSteps(serialCommandValueFloat));
-//            stepper_tilt.runSpeed();
-//        }
-//        break;
-        case INSTRUCTION_DEBUG_STATUS:{
-            debugReport();
-        }
-        break;
-        case INSTRUCTION_PAN_DEGREES:{
-            //panJogDegrees(serialCommandValueFloat);
-            //panMoveSteps((long)serialCommandValueFloat);
-             // Remove trailing newline or carriage return
-            // Remove trailing newline, carriage return and spaces
-       
-    int commandLength = strlen(stringText);
-
-    // Remove trailing newline, carriage return and spaces
-    while (commandLength > 0 &&
-          (stringText[commandLength - 1] == '\r' ||
-           stringText[commandLength - 1] == '\n' ||
-           stringText[commandLength - 1] == ' '))
-    {
-        stringText[--commandLength] = '\0';
-    }
-
-    // --------------------------------------------------
-    // p0 = STOP AUTOMATIC SWEEP
-    // --------------------------------------------------
-
-    if (commandLength == 1 && stringText[0] == '0')
-    {
-        stopPanSweep();
-
-        printi(F("Pan sweep stopped.\n"));
-    }
-
-    else
-    {
-        // --------------------------------------------------
-        // CHECK SWEEP COMMAND FORMAT
-        // First 3 characters: 0 or x
-        // Remaining characters: pause in seconds
-        // --------------------------------------------------
-
-        bool isSweepCommand = (commandLength >= 4);
-
-        for (int i = 0; i < 3 && isSweepCommand; i++)
-        {
-            if (stringText[i] != '0' &&
-                stringText[i] != 'x')
-            {
-                isSweepCommand = false;
-            }
-        }
-
-        // Check that pause contains only digits
-        for (int i = 3; i < commandLength && isSweepCommand; i++)
-        {
-            if (stringText[i] < '0' || stringText[i] > '9')
-            {
-                isSweepCommand = false;
-            }
-        }
-
-        if (isSweepCommand)
-        {
-            int dwellSeconds = atoi(&stringText[3]);
-
-            // Check that at least one position is enabled
-            bool hasPosition =
-                (stringText[0] == '0' ||
-                 stringText[1] == '0' ||
-                 stringText[2] == '0');
-
-            if (dwellSeconds > 0 && hasPosition)
-            {
-                // Configure enabled positions
-                panSweepPositionEnabled[0] = (stringText[0] == '0');
-                panSweepPositionEnabled[1] = (stringText[1] == '0');
-                panSweepPositionEnabled[2] = (stringText[2] == '0');
-
-                unsigned long dwellMs =
-                    (unsigned long)dwellSeconds * 1000UL;
-
-                startPanSweep(dwellMs);
-
-                printi(F("Pan sweep configured. Pause: "),
-                       dwellSeconds,
-                       F(" seconds.\n"));
-            }
-            else
-            {
-                printi(F("Invalid pan sweep command.\n"));
-            }
-        }
-
-        else
-        {
-            // --------------------------------------------------
-            // MANUAL MOVEMENT: p400, p-400
-            // No turret synchronization
-            // --------------------------------------------------
-
-            panSweepEnabled = false;
-            panSweepState = PAN_SWEEP_IDLE;
-
-            panSweepMovePending = false;
-            panSweepDelayStarted = false;
-
-            panMoveSteps((long)serialCommandValueFloat);
-
-            printi(F("Manual pan movement: "),
-                   (long)serialCommandValueFloat,
-                   F(" steps\n"));
-        }
-    }
-}
-break;
-
-        case INSTRUCTION_TILT_DEGREES:{
-            //tiltJogDegrees(serialCommandValueFloat);
-            tiltMoveSteps((long)serialCommandValueFloat);
-        }
-        break; 
-        case INSTRUCTION_SET_HOME:{
-            setTargetPositions(0, 0, 0);
-            stepper_pan.setCurrentPosition(0);
-            stepper_tilt.setCurrentPosition(0);
-            stepper_slider.setCurrentPosition(0);           
-        }
-        break; 
-        case INSTRUCTION_ENABLE:{
-            enableSteppers();
-        }
-        break; 
-        case INSTRUCTION_STEP_MODE:{
-            setStepMode(serialCommandValueInt);
-        }
-        break; 
-        case INSTRUCTION_SET_PAN_SPEED:{
-            printi("Max pan speed: ", serialCommandValueFloat, 1, " º/s.\n");
-            pan_max_speed = serialCommandValueFloat;
-            stepper_pan.setMaxSpeed(panDegreesToSteps(pan_max_speed));
-        }
-        break; 
-        case INSTRUCTION_SET_TILT_SPEED:{
-            printi("Max tilt speed: ", serialCommandValueFloat, 1, " º/s.\n");
-            tilt_max_speed = serialCommandValueFloat;
-            stepper_tilt.setMaxSpeed(tiltDegreesToSteps(tilt_max_speed));
-        }
-        break;
-        case INSTRUCTION_SET_SLIDER_SPEED:{
-            printi("Max slider speed: ", serialCommandValueFloat, 1, " mm/s.\n");
-            slider_max_speed = serialCommandValueFloat;
-            stepper_slider.setMaxSpeed(sliderMillimetresToSteps(slider_max_speed));
-        }
-        break;
-        case INSTRUCTION_CALCULATE_TARGET_POINT:{            
-            //if(calculateTargetCoordinate()){
-            //    printi("Target coordinates:\tx: ", intercept.x, 3, "\t");
-            //    printi("y: ", intercept.y, 3, "\t");
-            //    printi("z: ", intercept.z, 3, "mm\n");
-            //}
-        }
-        break;  
-        case INSTRUCTION_ORIBIT_POINT:{            
-            //if(calculateTargetCoordinate()){
-                //interpolateTargetPoint(intercept, serialCommandValueInt);
-            //}
-        }
-        break;  
-    }
-}
-
-/*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
-
-void mainLoop(void)
-{
-    while (1)
-    {
-        if (Serial.available())
-            serialData();
-
-        // Run pan stepper
         stepper_pan.run();
-
-        // Automatic pan sweep
-        updatePanSweep();
-
-        // Turret / DC slider indexing
-        updateSliderIndexing();
-
-        // Run tilt and slider steppers
         stepper_tilt.run();
-        stepper_slider.runSpeed();
+    }
+
+    updatePanSweep(now);
+    updateFeeder(now);
+}
+
+void mainLoop(void){
+    while(true){
+        mainLoopIteration();
     }
 }
 
