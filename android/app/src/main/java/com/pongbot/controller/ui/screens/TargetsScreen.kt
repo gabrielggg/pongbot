@@ -55,6 +55,7 @@ import com.pongbot.controller.model.Landing
 import com.pongbot.controller.model.SpinInfo
 import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
+import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.model.TiltGeometry
@@ -134,6 +135,7 @@ private fun TargetTableCard(state: UiState, actions: PongbotActions) {
         val reach = picked?.let { state.aimModel.shortestDepth(it.spin, state.robot.stepMode) }
         TargetTable(
             program = state.targets,
+            gun = TablePoint(-state.calibration.behindEndLine, state.calibration.gunLateral),
             shortestReach = reach,
             selectedId = state.selectedTarget,
             showGrid = state.snapToGrid,
@@ -358,9 +360,10 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
     val landed = calibration.tests.count { it.landing is Landing.Spot }
     SectionCard(title = "Aim", subtitle = "Gets better with every test ball", icon = PongIcons.Aim) {
         Text(
-            "The robot starts from your tested shots: Topspin (B750 b0) at t500 and Backspin (B500 b600) at t450 land near the end " +
-                "line. Pick a target, fire a test ball and tap where it landed. Each mark corrects the height for that spin, and " +
-                "left and right for all spins.",
+            "The robot starts from your tested shots: Topspin (B750 b0) level at t400 bounced 2.03 m from the robot's end line in " +
+                "your video, and Backspin (B500 b600) at t450 lands near the far end. A flight model of the gun works out the rest. " +
+                "Pick a target, fire a test ball and tap where it landed: each mark corrects the height for that spin, and left " +
+                "and right for all spins.",
             style = MaterialTheme.typography.bodySmall,
             color = Pong.TextMuted,
         )
@@ -435,6 +438,41 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
                         range = 10..80,
                         label = { "$it cm" },
                     )
+                }
+                HorizontalDivider(color = Pong.CardHighest)
+                MeasureRow("Gun across the table", "From the center line, as the player sees it") {
+                    CountStepper(
+                        value = (calibration.gunLateral * 100).roundToInt() / ACROSS_STEP_CM,
+                        onChange = { actions.setGunLateral(it * ACROSS_STEP_CM / 100.0) },
+                        range = (-76 / ACROSS_STEP_CM)..(76 / ACROSS_STEP_CM),
+                        label = {
+                            val cm = it * ACROSS_STEP_CM
+                            when {
+                                cm == 0 -> "center"
+                                cm > 0 -> "$cm cm right"
+                                else -> "${-cm} cm left"
+                            }
+                        },
+                    )
+                }
+                HorizontalDivider(color = Pong.CardHighest)
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Text("Pan's home points at", style = MaterialTheme.typography.titleSmall)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = calibration.homeAtCenter,
+                            onClick = { actions.setHomeAtCenter(true) },
+                            label = { Text("Far end's middle") },
+                            colors = pongChipColors(),
+                        )
+                        FilterChip(
+                            selected = !calibration.homeAtCenter,
+                            onClick = { actions.setHomeAtCenter(false) },
+                            label = { Text("Straight ahead") },
+                            colors = pongChipColors(),
+                        )
+                    }
                 }
                 HorizontalDivider(color = Pong.CardHighest)
                 MeasureRow("Gun behind the end line", "Where the ball leaves the gun. Negative: over the table") {
@@ -583,3 +621,4 @@ private const val MAX_LANDINGS_SHOWN = 8
 private const val SAME_SPOT_M = 0.08
 private const val BEHIND_STEP_CM = 5
 private const val LEVEL_STEP = 10
+private const val ACROSS_STEP_CM = 2

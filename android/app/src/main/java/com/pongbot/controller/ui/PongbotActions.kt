@@ -46,6 +46,10 @@ interface PongbotActions {
     fun resetCalibration() {}
     fun setBehindEndLine(metres: Double) {}
     fun setGunHeight(metres: Double) {}
+    fun setGunLateral(metres: Double) {}
+
+    /** Pan's home points at the middle of the far end (true) or straight down the table (false). */
+    fun setHomeAtCenter(atCenter: Boolean) {}
     fun setLevelTilt(steps: Int) {}
 
     /** The gun's measured angle at rest (0° straight down, 90° level), or null to use the gear ratio. */

@@ -429,6 +429,12 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         _state.value.calibration.copy(behindEndLine = ((metres * 100).roundToInt() / 100.0).coerceIn(MIN_BEHIND_END_LINE, MAX_BEHIND_END_LINE)),
     )
 
+    override fun setGunLateral(metres: Double) = saveCalibration(
+        _state.value.calibration.copy(gunLateral = ((metres * 100).roundToInt() / 100.0).coerceIn(-Table.HALF_WIDTH, Table.HALF_WIDTH)),
+    )
+
+    override fun setHomeAtCenter(atCenter: Boolean) = saveCalibration(_state.value.calibration.copy(homeAtCenter = atCenter))
+
     override fun setGunHeight(metres: Double) = saveCalibration(
         _state.value.calibration.copy(gunHeight = ((metres * 100).roundToInt() / 100.0).coerceIn(MIN_GUN_HEIGHT, MAX_GUN_HEIGHT)),
     )

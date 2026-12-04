@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-1.2-debug.apk`](apk/pongbot-1.2-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.2-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-1.3-debug.apk`](apk/pongbot-1.3-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.3-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -49,10 +49,11 @@ A program of up to 16 targets anywhere on the player's half. Each target has its
 
 Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that depends on the spin:
 
-- The starting point is your tested shots. Topspin (`B750 b0 t500`) and Backspin (`B500 b600 t450`) both land about 15 cm before the end line.
-- The rest comes from a flight model of a table tennis ball with gravity, air drag and spin, launched from the gun. The gun is 34 cm above the table and level at `t400` (37° up from its rest), so `t500` sends the ball about 9° up and `t450` about 5° up. From that, the app works out each shot's ball speed (about 9 m/s for both) and how far it flies at every other tilt. A shot without a tested tilt starts between the two.
-- For the tested topspin, a degree of tilt (10.8 steps) moves the landing about 10 cm, about 12 cm for the backspin. Before any test balls, a mid-table topspin ball goes at about `t457` and a mid-table backspin ball at about `t415`.
-- A ball can only come down so steeply. Tilted lower, it hits the net: the tested topspin reaches down to about 1.85 m from the robot's end line (48 cm past the net), the backspin to about 1.93 m. When you pick a target, the table shades what its spin can't reach, and a target in that band gets a warning. For shorter balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it gets its own flight from the same model, and its own test balls.
+- The starting point is your tested shots. Topspin (`B750 b0`) with the gun level (`t400`) bounced 2.03 m from the robot's end line, 66 cm past the net, measured frame by frame from your video. Backspin (`B500 b600 t450`) lands about 15 cm before the far end.
+- The rest comes from a flight model of a table tennis ball with gravity, air drag and spin, launched from the gun where it really is: 34 cm above the table, 25 cm over it from the end line, 38 cm right of the center line (as the player sees it), level at `t400` (37° up from its rest). From each tested shot the app works out the ball speed (about 8.9 m/s for the topspin) and how far it flies at every other tilt. The topspin at `t500` comes out at about 2.87 m, just past the far end, which matches the earlier "almost at the edge". A shot without a tested tilt starts between the two.
+- Before any test balls, topspin goes to the far end at about `t471` and mid-table at about `t426`; backspin mid-table at about `t410`. A degree of tilt is 10.8 steps.
+- A ball can only come down so steeply. Tilted lower, it hits the net: the tested topspin reaches down to about 1.84 m from the robot's end line (47 cm past the net), the backspin to about 1.88 m. When you pick a target, the table shades what its spin can't reach, and a target in that band gets a warning. For shorter balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it gets its own flight from the same model, and its own test balls.
+- Pan's home points at the middle of the far end, so pan turns from there, from where the gun really is. `p400` is about 10.6°.
 - These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
 - Each mark corrects the flight model for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
 - **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all.
@@ -60,7 +61,9 @@ Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that
   - **Gun level at:** the tilt that makes the gun level, `t400` on pongbot.
   - **Gun at rest:** the gun's angle at power-on, which is home: 53° on pongbot. It comes from the tilt gear ratio in the app and firmware (measured: 400 steps turn the gun 37°). Set it here if you measure something else.
   - **Gun height:** above the table, 34 cm.
-  - **Gun behind the end line:** where the ball leaves the gun, 10 cm unless you change it. Negative means over the table.
+  - **Gun across the table:** from the center line as the player sees it, 38 cm right on pongbot (it sits in a corner of its end).
+  - **Pan's home points at:** the middle of the far end (pongbot's `p0`), or straight ahead.
+  - **Gun behind the end line:** where the ball leaves the gun: −25 cm on pongbot, meaning 25 cm over the table.
   - Test balls are kept in steps, so changing these keeps them. Only the flight model's starting guess changes.
 
 #### Zones

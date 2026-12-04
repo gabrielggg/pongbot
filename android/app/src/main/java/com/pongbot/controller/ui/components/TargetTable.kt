@@ -73,6 +73,8 @@ fun spinColor(kind: SpinKind): Color = when (kind) {
 @Composable
 fun TargetTable(
     program: TargetProgram,
+    /** Where the gun is: depth from the robot's end line (negative behind it) and across from the center line. */
+    gun: TablePoint,
     /** The shortest depth the picked target's wheels reach before the net stops the ball, to shade what's shorter. */
     shortestReach: Double?,
     selectedId: Long?,
@@ -113,6 +115,7 @@ fun TargetTable(
     }
     val flightTarget = test?.point ?: active?.point
 
+    val currentGun by rememberUpdatedState(gun)
     val currentProgram by rememberUpdatedState(program)
     val currentSelected by rememberUpdatedState(selectedId)
     val currentMarking by rememberUpdatedState(marking)
@@ -137,7 +140,7 @@ fun TargetTable(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     if (currentMarking) return@awaitEachGesture
-                    val layout = TargetLayout(Size(size.width.toFloat(), size.height.toFloat()), density)
+                    val layout = TargetLayout(Size(size.width.toFloat(), size.height.toFloat()), density, currentGun)
                     val id = layout.hit(currentProgram, down.position) ?: return@awaitEachGesture
                     var position = layout.toScreen(currentProgram.target(id)?.point ?: return@awaitEachGesture)
                     val start = awaitTouchSlopOrCancellation(down.id) { change, over ->
@@ -156,7 +159,7 @@ fun TargetTable(
             }
             .pointerInput(Unit) {
                 detectTapGestures { position ->
-                    val layout = TargetLayout(Size(size.width.toFloat(), size.height.toFloat()), density)
+                    val layout = TargetLayout(Size(size.width.toFloat(), size.height.toFloat()), density, currentGun)
                     val point = layout.toTable(position)
                     if (currentMarking) {
                         currentOnMark(point)
@@ -171,7 +174,7 @@ fun TargetTable(
                 }
             },
     ) {
-        val l = TargetLayout(size, density)
+        val l = TargetLayout(size, density, gun)
         drawTable(l)
         if (showGrid && !marking) drawGrid(l, textMeasurer)
         if (shortestReach != null && !marking) drawOutOfReach(l, shortestReach, textMeasurer)
@@ -219,17 +222,22 @@ fun MiniTargets(program: TargetProgram, modifier: Modifier = Modifier) {
 }
 
 /** Where everything goes on the canvas. Depth runs down the screen, the player's half to scale. */
-private class TargetLayout(size: Size, val dp: Float) {
+private class TargetLayout(size: Size, val dp: Float, gun: TablePoint) {
     val centerX = size.width / 2f
     val tableLeft = size.width * 0.08f
     val tableRight = size.width * 0.92f
-    val robot = Offset(centerX, size.height * 0.058f)
-    val muzzle = Offset(centerX, robot.y + 22f * dp)
     val y0 = size.height * 0.125f
     val yNet = size.height * 0.30f
     val yEnd = size.height * 0.93f
     val pxPerMetreX = (tableRight - tableLeft) / Table.WIDTH.toFloat()
     val pxPerMetreY = (yEnd - yNet) / (Table.LENGTH - Table.NET).toFloat()
+
+    /** The robot where it stands: over its half of the table, or above the drawing if it's behind the end line. */
+    val robot = Offset(
+        centerX + gun.lateral.toFloat() * pxPerMetreX,
+        if (gun.depth >= 0) y0 + (gun.depth / Table.NET).toFloat().coerceAtMost(0.6f) * (yNet - y0) else size.height * 0.058f,
+    )
+    val muzzle = Offset(robot.x, robot.y + 12f * dp)
 
     fun toScreen(p: TablePoint): Offset {
         val x = centerX + p.lateral.toFloat() * pxPerMetreX

@@ -58,16 +58,20 @@ class AimModelTest {
     /** Test balls keep their tilt in steps at 1/8 step. */
     private fun tilt8(degreesFromHome: Double) = degreesFromHome * Geometry.tiltStepsPerDegree(8)
 
+    /** Where the video's topspin ball bounced: 2.03 m from the robot's end line, 0.47 m right of center. */
+    private val videoSpot = TablePoint(2.03, 0.47)
+
     @Test
     fun theTestedShotsAimWhereTheyWereTested() {
         val model = AimModel(Calibration())
-        val top = model.aim(longCenter, topspin, 8)
+        val top = model.aim(videoSpot, topspin, 8)
         val back = model.aim(longCenter, backspin, 8)
-        assertEquals(500, top.tiltSteps)
+        assertEquals(400, top.tiltSteps)
         assertEquals(450, back.tiltSteps)
-        assertEquals(0, top.panSteps)
         assertEquals(0, top.depthTests)
         assertTrue(top.warnings.isEmpty())
+        // The video's ball went out at about p400; aiming at its bounce comes out close
+        assertTrue("pan ${top.panSteps}", top.panSteps in 380..450)
     }
 
     @Test
@@ -78,10 +82,16 @@ class AimModelTest {
 
     @Test
     fun panPointsAtTheSpot() {
-        val aim = AimModel(Calibration()).aim(TablePoint(Table.LONG, -Table.SIDE), topspin, 8)
-        assertEquals(Math.toDegrees(atan2(-0.5, Table.LONG + 0.10)), aim.panDeg, 0.03)
-        // About the firmware's left side of a ball program (-400 steps)
-        assertTrue("pan ${aim.panSteps}", aim.panSteps in -410..-385)
+        val calibration = Calibration()
+        val target = TablePoint(Table.LONG, -Table.SIDE)
+        val aim = AimModel(calibration).aim(target, topspin, 8)
+        // From the gun (25 cm over the table, 38 cm right of center), turned from home, which points at the far end's middle
+        val direction = Math.toDegrees(atan2(-0.5 - 0.38, Table.LONG - 0.25))
+        val home = Math.toDegrees(atan2(-0.38, Table.LENGTH - 0.25))
+        assertEquals(direction - home, aim.panDeg, 0.05)
+        // Home straight down the table instead: the whole direction
+        val straight = AimModel(calibration.copy(homeAtCenter = false)).aim(target, topspin, 8)
+        assertEquals(direction, straight.panDeg, 0.05)
     }
 
     @Test
@@ -91,8 +101,8 @@ class AimModelTest {
         val mid = model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps
         val long = model.aim(longCenter, topspin, 8).tiltSteps
         assertTrue("short $short < mid $mid < long $long", short < mid && mid < long)
-        // The corner is further from the robot than the middle of the end line
-        assertTrue(model.aim(TablePoint(Table.LONG, 0.6), topspin, 8).tiltSteps > long)
+        // The far corner (away from the robot's side) is further from the gun than the middle of the end line
+        assertTrue(model.aim(TablePoint(Table.LONG, -0.6), topspin, 8).tiltSteps > long)
         // Topspin dives, so it needs a bigger change of tilt than backspin for the same change of length
         val topDrop = long - short
         val backDrop = model.aim(longCenter, backspin, 8).tiltSteps - model.aim(TablePoint(Table.SHORT, 0.0), backspin, 8).tiltSteps
@@ -102,13 +112,15 @@ class AimModelTest {
     @Test
     fun startingHeightsFromTheFlightModel() {
         val model = AimModel(Calibration())
-        // Gun 34 cm up; the tested shots leave 9.25° (t500) and 4.6° (t450) above level at about 9 m/s
-        assertEquals(457.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(415.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(9.17, model.depthFit(topspin, 2.3, 8).speed!!, 0.05)
-        // The net stops shorter balls: topspin reaches down to about 1.85 m from the robot's end line, backspin 1.93 m
-        assertEquals(1.845, model.shortestDepth(topspin, 8)!!, 0.01)
-        assertEquals(1.93, model.shortestDepth(backspin, 8)!!, 0.01)
+        // Gun 34 cm up, 25 cm over the table: topspin level at t400 lands where the video showed (about 8.9 m/s),
+        // backspin 4.6° up at t450 lands long
+        assertEquals(471.0, model.aim(TablePoint(Table.LONG, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(426.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(410.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(8.9, model.depthFit(topspin, 2.3, 8).speed!!, 0.1)
+        // The net stops shorter balls: topspin reaches down to about 1.84 m from the robot's end line, backspin 1.88 m
+        assertEquals(1.84, model.shortestDepth(topspin, 8)!!, 0.02)
+        assertEquals(1.88, model.shortestDepth(backspin, 8)!!, 0.02)
     }
 
     @Test
@@ -131,11 +143,11 @@ class AimModelTest {
         val measured = AimModel(Calibration())
         val other = AimModel(Calibration(tilt = TiltGeometry(restAngle = 37.5)))
         // The tested shot stays where it was tested; how far each step moves the ball changes
-        assertEquals(500, measured.aim(longCenter, topspin, 8).tiltSteps)
-        assertEquals(500, other.aim(longCenter, topspin, 8).tiltSteps)
+        assertEquals(400, measured.aim(videoSpot, topspin, 8).tiltSteps)
+        assertEquals(400, other.aim(videoSpot, topspin, 8).tiltSteps)
         val a = measured.aim(mid, topspin, 8).tiltSteps
         val b = other.aim(mid, topspin, 8).tiltSteps
-        assertTrue("$a and $b", a != b && a in 400..499 && b in 400..499)
+        assertTrue("$a and $b", a != b && a in 380..480 && b in 380..480)
     }
 
     @Test
@@ -162,13 +174,13 @@ class AimModelTest {
     /** A robot whose balls fly differently from the starting guess: test balls must find where they really go. */
     @Test
     fun testBallsTeachItWhereTheBallsReallyGo() {
-        val behind = Calibration.DEFAULT_BEHIND_END_LINE
-        // The real topspin: lands 25 cm shorter than the tested shot at t500, 12 cm further per degree (a fast ball), and pan is 1.5° off
-        fun realRange(tiltDeg: Double) = (Table.LONG + behind - 0.25) + 0.12 * (tiltDeg - t500)
+        val start = Calibration()
+        // The real topspin: 2.2 m from the gun at t500 and 12 cm further per degree, and pan turns 1.5° short
+        fun realRange(tiltDeg: Double) = 2.2 + 0.12 * (tiltDeg - t500)
         fun realLanding(aim: Aim): TablePoint {
             val range = realRange(aim.tiltDeg)
-            val direction = Math.toRadians(aim.panDeg - 1.5)
-            return TablePoint(range * cos(direction) - behind, range * sin(direction))
+            val direction = Math.toRadians(start.homeDirection + aim.panDeg - 1.5)
+            return TablePoint(range * cos(direction) - start.behindEndLine, start.gunLateral + range * sin(direction))
         }
 
         var calibration = Calibration()
@@ -217,7 +229,7 @@ class AimModelTest {
         // Shorter than the net lets topspin reach (about 1.85 m): a warning until a test ball lands that short
         assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
         assertFalse(AimWarning.TOO_SHORT in model.aim(TablePoint(Table.MID, 0.0), topspin, 8).warnings)
-        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.88, 0.0), backspin, 8).warnings)
+        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.80, 0.0), backspin, 8).warnings)
         val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.78, 0.0))))
         assertFalse(AimWarning.TOO_SHORT in AimModel(landedShort).aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
 
@@ -257,8 +269,8 @@ class AimModelTest {
 
     @Test
     fun staysWithinTheRobotsReach() {
-        val far = SpinChoice("Odd", 750, 0, 2990)
-        val aim = AimModel(Calibration()).aim(TablePoint(Table.MAX_TARGET_DEPTH, 0.7), far, 8)
+        val far = SpinChoice("Odd", 760, 0, 2990)
+        val aim = AimModel(Calibration()).aim(TablePoint(Table.MAX_TARGET_DEPTH, -0.7), far, 8)
         assertTrue(abs(aim.tiltSteps) <= 3000 && abs(aim.panSteps) <= 3000)
         assertTrue(AimWarning.OUT_OF_REACH in aim.warnings)
     }

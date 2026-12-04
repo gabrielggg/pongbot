@@ -60,21 +60,37 @@ data class TiltGeometry(
     }
 }
 
-/** Everything the app has learned about where the robot's balls go. */
+/** Everything the app has learned about where the robot's balls go, and where the robot stands. */
 data class Calibration(
     /** How far behind its own end line the gun launches the ball, in metres. Negative: over the table. */
     val behindEndLine: Double = DEFAULT_BEHIND_END_LINE,
+    /** Where the gun is across the table, from the center line, in metres: positive to the player's right. */
+    val gunLateral: Double = DEFAULT_GUN_LATERAL,
     /** The gun's height above the table, in metres. */
     val gunHeight: Double = DEFAULT_GUN_HEIGHT,
+    /** Pan's home points at the middle of the far end (true) or straight down the table (false). */
+    val homeAtCenter: Boolean = true,
     val tilt: TiltGeometry = TiltGeometry(),
     val tests: List<TestBall> = emptyList(),
 ) {
     fun testsWith(wheels: Wheels): List<TestBall> = tests.filter { it.wheels == wheels }
 
+    /** Flat distance from the gun to a spot on the table. */
+    fun rangeTo(point: TablePoint): Double = hypot(point.depth + behindEndLine, point.lateral - gunLateral)
+
+    /** The direction from the gun to a spot, in degrees from straight down the table, positive to the right. */
+    fun directionTo(point: TablePoint): Double = Math.toDegrees(atan2(point.lateral - gunLateral, point.depth + behindEndLine))
+
+    /** The direction pan's home points in. */
+    val homeDirection: Double
+        get() = if (homeAtCenter) directionTo(TablePoint(Table.LENGTH, 0.0)) else 0.0
+
     fun plus(test: TestBall) = copy(tests = (tests + test).takeLast(MAX_TESTS))
 
     companion object {
-        const val DEFAULT_BEHIND_END_LINE = 0.10
+        /** Pongbot sits on the table at its end: the gun's mouth is about 25 cm over the table, 38 cm right of center. */
+        const val DEFAULT_BEHIND_END_LINE = -0.25
+        const val DEFAULT_GUN_LATERAL = 0.38
         const val DEFAULT_GUN_HEIGHT = 0.34
         const val MAX_TESTS = 200
     }
@@ -153,8 +169,9 @@ class DepthFit(
  *
  * Pan points the robot at the spot. Tilt sets how far the ball flies. That distance depends on the wheels, so each
  * pair of wheel speeds gets its own line of distance against tilt:
- *  - It starts at the tested shots: Topspin (B750 b0) at t500 and Backspin (B500 b600) at t450 both land about 15 cm
- *    before the far end line. Other wheels start from their preset's tilt, or from a tilt between those two.
+ *  - It starts at the tested shots: Topspin (B750 b0) at t400, measured from video at 2.03 m from the robot's end line,
+ *    and Backspin (B500 b600) at t450, about 15 cm before the far end line. Other wheels start from their preset's
+ *    tilt (taken to land long), or from a tilt between the two.
  *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t400
  *    is level, so t500 is about 9° up and t450 about 5° up), it finds the ball speed that lands the tested shot there
  *    (about 9 m/s), then how far that ball flies at every other angle. For the tested topspin that's about 10 cm
@@ -178,11 +195,9 @@ class AimModel(private val calibration: Calibration) {
     fun panFit(): PanFit = panFit
 
     fun aim(target: TablePoint, spin: SpinChoice, stepMode: Int): Aim {
-        val forward = target.depth + calibration.behindEndLine
-        val range = hypot(forward, target.lateral)
-        val direction = Math.toDegrees(atan2(target.lateral, forward))
+        val range = calibration.rangeTo(target)
         val pan = panFit
-        val panDeg = pan.scale * direction + pan.offsetDeg
+        val panDeg = pan.scale * (calibration.directionTo(target) - calibration.homeDirection) + pan.offsetDeg
 
         val depth = depthFit(spin, range, stepMode)
         // Never below home: the gun rests on a stop there
@@ -226,9 +241,9 @@ class AimModel(private val calibration: Calibration) {
 
     /** How far these wheels send the ball near [range], from the tested shots, the flight model and test balls. */
     fun depthFit(spin: SpinChoice, range: Double, stepMode: Int): DepthFit {
-        // A preset's tilt is in steps of the current step mode, like the 't' moves that apply it
-        val anchor = (spin.tilt?.let { it * 8.0 / stepMode } ?: defaultAnchorSteps8(spin.top, spin.bottom)) / tiltPerDeg8
-        val rangeAtAnchor = TESTED_DEPTH + calibration.behindEndLine
+        val start = anchorFor(spin, stepMode)
+        val anchor = start.tiltSteps8 / tiltPerDeg8
+        val rangeAtAnchor = calibration.rangeTo(start.landing)
         val curve = flightCurve(spin, anchor - levelDeg, rangeAtAnchor)
 
         // Weighted least squares for (a, k) with the prior as two extra observations. With the flight model, a and k
@@ -250,7 +265,7 @@ class AimModel(private val calibration: Calibration) {
             // A ball in the net came down about at the net; one that went long, a little past the end line.
             // Both count for less than a marked spot.
             val (testRange, sd) = when (val landing = test.landing) {
-                is Landing.Spot -> hypot(landing.point.depth + calibration.behindEndLine, landing.point.lateral) to LANDING_SD
+                is Landing.Spot -> calibration.rangeTo(landing.point) to LANDING_SD
                 Landing.Net -> Table.NET + calibration.behindEndLine to MISSED_SD
                 Landing.Long -> Table.LENGTH + LONG_PAST_END + calibration.behindEndLine to MISSED_SD
             }
@@ -308,10 +323,10 @@ class AimModel(private val calibration: Calibration) {
     }
 
     private fun fitPan(): PanFit {
-        val behind = calibration.behindEndLine
+        val home = calibration.homeDirection
         val pairs = calibration.tests.mapNotNull { test ->
             val point = (test.landing as? Landing.Spot)?.point ?: return@mapNotNull null
-            Math.toDegrees(atan2(point.lateral, point.depth + behind)) to test.panDeg
+            calibration.directionTo(point) - home to test.panDeg
         }
         val sideways = pairs.filter { (direction, pan) -> abs(direction) >= 3.0 && abs(pan) >= 3.0 }
         val opposite = sideways.count { (direction, pan) -> direction * pan < 0 }
@@ -344,13 +359,31 @@ class AimModel(private val calibration: Calibration) {
 
     private fun TestBall.landedDepth(): Double? = (landing as? Landing.Spot)?.point?.depth
 
-    /** Tilt steps from home, at 1/8 step, that sent a ball about 15 cm before the far end line. */
-    data class TestedShot(val top: Int, val bottom: Int, val tiltSteps: Int)
+    /** The shot a pair of wheels' flight is worked out from: its tilt (steps at 1/8) and where it landed. */
+    private data class Anchor(val tiltSteps8: Double, val landing: TablePoint)
+
+    private fun anchorFor(spin: SpinChoice, stepMode: Int): Anchor {
+        TESTED.firstOrNull { it.top == spin.top && it.bottom == spin.bottom }?.let { return Anchor(it.tiltSteps.toDouble(), it.landing) }
+        // A preset's tilt is in steps of the current step mode, like the 't' moves that apply it; taken to land long
+        spin.tilt?.let { return Anchor(it * 8.0 / stepMode, TablePoint(Table.LONG, 0.0)) }
+        val (a, b) = TESTED.sortedBy { spinRatio(it.top, it.bottom) }
+        val f = (spinRatio(spin.top, spin.bottom) - spinRatio(a.top, a.bottom)) / (spinRatio(b.top, b.bottom) - spinRatio(a.top, a.bottom))
+        return Anchor(a.tiltSteps + (b.tiltSteps - a.tiltSteps) * f, TablePoint(a.landing.depth + (b.landing.depth - a.landing.depth) * f, 0.0))
+    }
+
+    /** A shot tried on the robot: wheels, tilt (steps from home at 1/8 step) and where it landed. */
+    data class TestedShot(val top: Int, val bottom: Int, val tiltSteps: Int, val landing: TablePoint)
 
     companion object {
-        /** Where the tested shots landed: "almost at the edge of the table". */
+        /** A tested shot's landing when all that's known is "long": about 15 cm before the far end line. */
         const val TESTED_DEPTH = Table.LONG
-        val TESTED = listOf(TestedShot(750, 0, 500), TestedShot(500, 600, 450))
+        val TESTED = listOf(
+            // Measured from video: B750 b0 at t400 (gun level), pan toward the robot's side, bounced 2.03 m from the
+            // robot's end line, 66 cm past the net, 29 cm in from the side line
+            TestedShot(750, 0, 400, TablePoint(2.03, 0.47)),
+            // B500 b600 at t450 landed "almost at the edge"
+            TestedShot(500, 600, 450, TablePoint(Table.LONG, 0.0)),
+        )
 
         /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */
         const val SHORT_DEPTH = 2.0
@@ -421,16 +454,5 @@ class AimModel(private val calibration: Calibration) {
             return cmPerDegree / 100.0
         }
 
-        /**
-         * The tilt (steps from home at 1/8 step) that should land long, for wheels without a tested tilt: in line with
-         * the tested shots by their spin.
-         */
-        fun defaultAnchorSteps8(top: Int, bottom: Int): Double {
-            val (a, b) = TESTED.sortedBy { spinRatio(it.top, it.bottom) }
-            val sa = spinRatio(a.top, a.bottom)
-            val sb = spinRatio(b.top, b.bottom)
-            val s = spinRatio(top, bottom)
-            return a.tiltSteps + (b.tiltSteps - a.tiltSteps) * (s - sa) / (sb - sa)
-        }
     }
 }

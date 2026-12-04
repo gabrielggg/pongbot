@@ -140,6 +140,9 @@ class PongbotViewModelTest {
         assertEquals(400, reload("""{"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
         // A t500 chosen in today's app stays
         assertEquals(500, reload("""{"version":2,"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
+        // ... and the old default robot place (10 cm behind the end line) moves to the measured one, 25 cm over the table
+        assertEquals(-0.25, reload("""{"version":2,"behind":0.1,"levelTilt":400,"tests":[]}""").behindEndLine, 1e-9)
+        assertEquals(0.1, reload("""{"version":3,"behind":0.1,"levelTilt":400,"tests":[]}""").behindEndLine, 1e-9)
         // Today's saves keep steps, and the tilt settings
         vm.setLevelTilt(480)
         vm.setRestAngle(40.0)
