@@ -196,7 +196,7 @@ g0                       stop
 | Value | Meaning | Range |
 |---|---|---|
 | pan | Pan position in steps from home, the same way round as `p`. −400 is the ball program's left side | −3000 to 3000 |
-| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (level on pongbot). Never below home | 0 to 3000 |
+| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (`400` is level on pongbot). Never below home | 0 to 3000 |
 | top, bottom | Wheel speeds, as for `B` and `b` | −4095 to 4095 |
 | balls | Balls fired in a row at this shot | 1 to 9 |
 
@@ -262,9 +262,9 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 ### Tilt: `t`
 
-**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. No reply.
+**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.093°, so `t100` is about 9°. No reply.
 
-Tilt never goes below home. On pongbot, home is where the gun rests on its stop when the robot is switched on: 53° up from straight down, 37° below level. `t500` turns it those 37° to level. The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, make tilt's home that rest position: switch the robot on with the gun resting, and only use `h` with the gun back at rest.
+Tilt never goes below home. On pongbot, home is where the gun rests on its stop when the robot is switched on: 53° up from straight down, 37° below level. `t400` turns it those 37° to level (measured). The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, make tilt's home that rest position: switch the robot on with the gun resting, and only use `h` with the gun back at rest.
 
 ### Home, drivers and step mode: `h`, `e`, `m`
 
@@ -288,7 +288,7 @@ Tilt never goes below home. On pongbot, home is where the gun rests on its stop 
 | `X<mm/s>` | Turret maximum speed, measured at the rim | 100 | `Max slider speed: 150.0 mm/s.` |
 
 - Speeds must be above 0 and below 100000. Other values are rejected with `Invalid pan speed.`, `Invalid tilt speed.` or `Invalid slider speed.`
-- The pan and tilt default of 2000 °/s means "as fast as possible". The Nano can make about 4000 steps per second (AccelStepper's documented limit on a 16 MHz board), which is roughly 100 °/s for pan or 300 °/s for tilt at 1/8 step.
+- The pan and tilt default of 2000 °/s means "as fast as possible". The Nano can make about 4000 steps per second (AccelStepper's documented limit on a 16 MHz board), which is roughly 100 °/s for pan or 370 °/s for tilt at 1/8 step.
 - For the turret speed, see [Time per ball and turret speed](#time-per-ball-and-turret-speed).
 
 | Command | Sets | Reply |
@@ -311,8 +311,8 @@ Speeds and directions take effect straight away. Send `U` to keep them after a r
 
 The speed difference between the wheels gives the ball its spin:
 
-- **Topspin:** the top wheel turns faster than the bottom one. Tested: `B750 b0 t500`.
-- **Backspin:** the bottom wheel turns faster than the top one. Tested: `B500 b600 t450`.
+- **Topspin:** the top wheel turns faster than the bottom one. Tested: `B750 b0 t500` (the gun about 9° up).
+- **Backspin:** the bottom wheel turns faster than the top one. Tested: `B500 b600 t450` (about 5° up).
 - **Stronger spin:** turn the slower wheel backwards, for example `B750 b-300`. The ball comes out slower but spins more.
 
 The bigger the difference between the two wheels, the more spin. The faster both turn, the faster the ball. `t` sets the height of the shot (see [Tilt](#tilt-t)).
@@ -332,7 +332,7 @@ Pan angle: 0.000º
 Tilt angle: 0.000º
 Slider position: 0.000mm
 Pan max steps/s: 75294.117
-Tilt max steps/s: 27089.947
+Tilt max steps/s: 21621.621
 Slider max steps/s: 34.412
 Pan max speed: 2000.000º/s
 Tilt max speed: 2000.000º/s
@@ -416,9 +416,9 @@ In `panTiltMount.h`:
 | `BALL_SEARCH_MAX_MM` | 120 | How far the turret turns without a ball before feeding stops |
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
-| `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² |
+| `TILT_ACCELERATION` | 188 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step) |
 | `PAN_GEAR_RATIO` | 144/17 | Pan gear reduction (teeth) |
-| `TILT_GEAR_RATIO` | 64/21 | Tilt gear reduction (teeth) |
+| `TILT_GEAR_RATIO` | 2.432 | Tilt motor turns per tilt turn. Measured: `t400` turns the gun 37° at 1/8 step, from its rest (53° up from straight down) to level. To set it from your own measurement: steps for the turn × 360 ÷ (degrees turned × 1600) |
 | `DEFAULT_PAN_TILT_STEP_MODE` | `EIGHTH_STEP` | Pan/tilt step mode in the default settings |
 | `BAUD_RATE` | 9600 | Serial speed |
 | `MAX_STRING_LENGTH` | 32 | Longest command value. A longer command is rejected |
