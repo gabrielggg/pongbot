@@ -8,6 +8,8 @@ Arduino Nano firmware for pongbot. It drives:
 
 A **ball program** such as `p353-2` fires 3 balls to the left, 5 to the center and 3 to the right, one ball every 2 seconds.
 
+A **shot program** sends each ball where you choose: up to 16 shots, each with its own pan and tilt position, wheel speeds (spin) and number of balls.
+
 You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module, or with the [Android app](#android-app).
 
 - [Android app](#android-app)
@@ -72,8 +74,8 @@ The first boot after uploading saves the default settings to EEPROM.
 Use 9600 baud. Each command is one letter followed by an optional value, for example `p400` or `x1500`.
 
 - Letters are case-sensitive: `s` and `S` are different commands.
-- End each command with a line ending (newline, carriage return or both), or wait at least 20 ms before sending the next one. Without a line ending, a command ends 20 ms after its first character, and anything sent sooner gets joined onto it.
-- Values longer than 10 characters are cut off.
+- End each command with a line ending (newline, carriage return or both), or wait at least 50 ms before sending the next one. Without a line ending, a command ends once nothing more has arrived for 50 ms, and anything sent sooner gets joined onto it.
+- A value can be up to 32 characters, and a number up to 9 digits. A longer command isn't run: the reply is `Invalid command: longer than 32 characters.`
 - Unknown letters are ignored.
 
 ### Quick reference
@@ -83,6 +85,10 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 | `p<L><C><R>-<seconds>` | Ball program: balls at the left, center and right, one ball every `<seconds>` |
 | `p<steps>` | Move pan by a number of steps |
 | `p0` | Stop the ball program |
+| `n` | Clear the shot program |
+| `a<pan>,<tilt>,<top>,<bottom>,<balls>` | Add a shot to the shot program |
+| `g<seconds>` | Run the shot program, one ball every `<seconds>` |
+| `g0` | Stop the shot program |
 | `x<ms>` | Feed balls at the current pan position, stopping the turret `<ms>` after each ball |
 | `x0` | Stop all feeding |
 | `t<steps>` | Move tilt by a number of steps |
@@ -169,6 +175,65 @@ The turret speed is the `X` setting. These numbers are calculated by the firmwar
 
 The default of 100 mm/s is a good balance. A stepper's torque only drops at speeds well above 34 steps per second, so turning slower wouldn't give the turret more torque, it would only lower the fastest rate. Turning faster barely helps either: each ball is a short move that's mostly spent speeding up, so doubling the speed only saves about 0.12 s per ball.
 
+### Shot program: `n`, `a`, `g`
+
+A shot program sends each ball where you want it. Each shot has its own pan and tilt position, top and bottom wheel speeds and number of balls, so it sets the place, the length and the spin. A program can have up to 16 shots. The [Android app](#android-app) works out these numbers from the spots you tap on the table.
+
+```
+n                        clear the shot list
+a-400,500,750,0,2        shot 1: left, tilt 500, topspin (B750 b0), 2 balls
+a0,450,500,600,1         shot 2: center, tilt 450, backspin (B500 b600), 1 ball
+a400,300,600,-300,3      shot 3: right, lower, stronger topspin, 3 balls
+g2                       run it, one ball every 2 s, repeating
+g1.5                     same shots, one ball every 1.5 s
+g0                       stop
+```
+
+**`n`** clears the shot list, and stops the program if it's running. Reply: `Shot program cleared.`
+
+**`a<pan>,<tilt>,<top>,<bottom>,<balls>`** adds a shot to the end of the list.
+
+| Value | Meaning | Range |
+|---|---|---|
+| pan | Pan position in steps from home, the same way round as `p`. −400 is the ball program's left side | −3000 to 3000 |
+| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home | −3000 to 3000 |
+| top, bottom | Wheel speeds, as for `B` and `b` | −4095 to 4095 |
+| balls | Balls fired in a row at this shot | 1 to 9 |
+
+- Reply: `Shot 1: pan -400, tilt 500, top 750, bottom 0, 2 balls`
+- `Invalid shot.` means a value is missing, isn't a whole number or is out of range.
+- `Invalid shot: the program is full.` after 16 shots.
+- `Invalid shot: stop the program first.` while it's running. Send `g0` or `n` first.
+- Send the `a` commands one at a time and wait for each reply. A reply takes about 50 ms to send at 9600 baud, and commands sent faster than the firmware answers them can overflow the Arduino's 64-byte input buffer. The app does this for you.
+
+**`g<seconds>`** runs the list from the first shot, one ball every `<seconds>`. The time can be more than 0 and at most 60 seconds, and decimals work: `g1.5`. After the last shot it starts again from the first. It keeps going until you send `g0`, `n`, `p0`, `x0` or a manual pan move, or until the turret runs out of balls. Sending `g` again while it runs only changes the rate, from the next ball.
+
+```
+Shot program: 3 shots, 6 balls per round, 2.00 s per ball.
+Turret per ball: about 391 ms turning, 1609 ms stopped.
+Shot 1 1/2. Turret stop: 1609 ms
+Shot 1 2/2. Turret stop: 1609 ms
+Shot 2 1/1. Turret stop: 1609 ms
+...
+```
+
+- `Invalid shot program: add shots with 'a' first.` means the list is empty.
+- `Invalid shot program: the time per ball must be more than 0 and at most 60 seconds.` means the time is wrong.
+
+**`g0`** stops the program. The turret stops at once. Reply: `Ball program stopped.`
+
+Between two shots:
+
+1. After the last ball of a shot, the robot waits 250 ms for the ball to clear, then moves pan and tilt to the next shot. The turret waits until they've stopped.
+2. If the next shot has different wheel speeds, the wheels are changed at the same time, and its first ball waits 1 s for them to get up to speed. If a wheel has to change direction, it brakes for 500 ms first, so the wait is 1.5 s.
+
+So the first ball after a change of place or spin comes later than the time per ball. The balls within a shot keep the rhythm, and shots with the same wheel speeds don't wait for the wheels.
+
+- Positions are counted from home, in steps of the current step mode (1/8 by default). Send `h` with the robot aimed at the middle of the table, at the tilt you count from, before you run a program.
+- The wheels keep their last speeds when the program stops. Send `B0` and `b0` to stop them.
+- A `p` ball program replaces the shot list, and `a` after a `p` program starts a new list.
+- The list isn't saved: it's empty after every power-on.
+
 ### Feeding at one position: `x`
 
 **`x<ms>`** feeds balls at the current pan position. The turret turns until the switch reports a ball, stops for `<ms>` milliseconds, and repeats. The first ball goes straight away.
@@ -209,7 +274,7 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 - Pan and tilt positions are converted, so their angles stay the same. Speeds in °/s stay the same too.
 - It cancels any pan or tilt move in progress, so send it while they're still.
-- `p` and `t` values are counted in steps of the current mode, and so are the ball program positions (±400). At 1/16 step, `p400` and the program's sides cover half the angle they do at 1/8.
+- `p` and `t` values are counted in steps of the current mode, and so are the ball program positions (±400) and the shot positions. At 1/16 step, `p400` and the program's sides cover half the angle they do at 1/8.
 - An invalid mode is rejected: `Invalid step mode... Enter a 1, 2, 4, 8, 16 for corresponding step mode.`
 
 ### Speeds and directions: `s`, `S`, `X`, `i`, `I`, `j`
@@ -276,7 +341,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.5.0
+Version: 3.6.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -288,7 +353,7 @@ Slider invert: 0
 -------
 ```
 
-The part above `---EEPROM---` is the live state. While feeding, it also shows the ball program and the current stop time, and "Balls fired" counts the balls since feeding started. The part below `---EEPROM---` is what's saved in EEPROM, or `No valid saved settings.`
+The part above `---EEPROM---` is the live state. While feeding, it also shows the ball program or shot program and the current stop time, and "Balls fired" counts the balls since feeding started. The part below `---EEPROM---` is what's saved in EEPROM, or `No valid saved settings.`
 
 ### Old joystick packet
 
@@ -302,7 +367,7 @@ For each ball, the turret:
 2. turns at its set speed until the ball switch is pressed (the ball has been fired),
 3. stops at once.
 
-In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position.
+In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position. A shot program works the same way, and also moves tilt and changes the wheel speeds between shots.
 
 The turret and pan/tilt never move at the same time (see [Step modes](#step-modes)). A `t` command sent while the turret is turning starts once the ball has been fired, normally within about 0.4 s at the default speed. The same goes for a `p` move during `x` feeding. A `p` move during a ball program ends the program and stops the turret at once.
 
@@ -333,7 +398,7 @@ The most torque a stepper can give is still set by its driver's current limit (t
 - At power-on, the saved settings are loaded.
 - If you change a default in `DEFAULT_SETTINGS` (in `panTiltMount.cpp`) and upload again, the next power-on replaces the saved settings with the new defaults.
 
-These aren't saved and are reset at every power-on: feeding and ball programs (off), the launcher wheels (off) and the positions (home is wherever the motors are).
+These aren't saved and are reset at every power-on: feeding, ball programs and the shot list (off and empty), the launcher wheels (off) and the positions (home is wherever the motors are).
 
 ## Settings in the code
 
@@ -354,6 +419,7 @@ In `panTiltMount.h`:
 | `TILT_GEAR_RATIO` | 64/21 | Tilt gear reduction (teeth) |
 | `DEFAULT_PAN_TILT_STEP_MODE` | `EIGHTH_STEP` | Pan/tilt step mode in the default settings |
 | `BAUD_RATE` | 9600 | Serial speed |
+| `MAX_STRING_LENGTH` | 32 | Longest command value. A longer command is rejected |
 
 In `panTiltMount.cpp`:
 
@@ -361,11 +427,14 @@ In `panTiltMount.cpp`:
 |---|---|---|
 | `DEFAULT_SETTINGS` | See above | Defaults for the settings saved in EEPROM |
 | `PAN_SIDE_STEPS` | 400 | Distance of the left and right program positions from home, in pan steps |
-| `PAN_AFTER_BALL_DELAY_MS` | 250 | Wait after the last ball at a side before pan moves on |
+| `PAN_AFTER_BALL_DELAY_MS` | 250 | Wait after the last ball at a side or shot before pan and tilt move on |
+| `WHEEL_SPIN_UP_MS` | 1000 | Wait for the wheels after a shot changes their speeds, before its first ball |
+| `MAX_PROGRAM_STEPS` | 16 | Most shots in a shot program |
+| `MAX_SHOT_POSITION` | 3000 | Largest pan or tilt position a shot can ask for, in steps from home |
 | `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
-| `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program |
-| `SERIAL_COMMAND_WINDOW_MS` | 20 | How long a command without a line ending can take to arrive |
+| `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program or shot program |
+| `SERIAL_COMMAND_IDLE_MS` | 50 | A command without a line ending ends once nothing more has arrived for this long |
 | `PCA9685_PWM_FREQUENCY` | 1000 | DC motor PWM frequency in Hz |
 | `DC_MOTOR_REVERSE_BRAKE_MS` | 500 | How long a wheel brakes before it changes direction |
 
@@ -413,15 +482,19 @@ The functions in `panTiltMount.cpp`, by section:
 **Ball feeding**
 
 - `startContinuousFeeding(pauseMs)`: the `x` command.
-- `startBallProgram(counts, periodMs)`: starts a ball program and moves pan to its first side, or only changes the rate if the same program is running.
-- `stopFeeding()`: stops all feeding (`x0`, `p0`, a manual pan move, or no ball found).
-- `updateFeeding(now)`: the feeding cycle: wait for the stop time, turn until a ball is fired, and in a ball program move pan to the next side when a side is done.
-- `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current side and moves on to the next side.
+- `startBallProgram(counts, periodMs)`: builds a side program (one step per side with balls) and starts it, or only changes the rate if the same program is running.
+- `startShotProgram(periodMs)`: starts the shot list, or only changes the rate if it's running.
+- `startProgram()`: starts the loaded program from its first step.
+- `aimAtStep(index, now)`: moves pan to a step, and for a shot also tilt and the wheel speeds, setting how long the wheels need to spin up.
+- `stopFeeding()`: stops all feeding (`x0`, `p0`, `g0`, `n`, a manual pan move, or no ball found).
+- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until a ball is fired, and in a program aim at the next step when a step is done.
+- `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current step and moves on to the next step.
 - `nominalBallMoveMs()`: calculated turning time for one ball, using the same speed-up as AccelStepper.
 - `programStopMs()`: stop time = time per ball − average turning time, or 0 if the turret can't keep up.
 - `resetMoveEstimateIfSpeedChanged()`: goes back to the calculated turning time when the turret speed changes.
-- `nextProgramSide(side)` and `sidePanSteps(side)`: the order of the sides (left, center, right, then left again, skipping sides with 0 balls) and their pan positions.
-- `printBallProgram()`, `printTurretTiming(stopMs)` and `printSideName(side)`: the replies.
+- `programBallsPerRound()`: the balls in one round of the program.
+- `sidePanSteps(side)`: the pan position of the left, center and right sides.
+- `printBallProgram()`, `printShotProgram()`, `printTurretTiming(stopMs)` and `printSideName(side)`: the replies.
 
 **Pan, tilt and drivers**
 
@@ -442,11 +515,13 @@ The functions in `panTiltMount.cpp`, by section:
 **Serial commands**
 
 - `pollSerial(now)`: collects the bytes that have arrived into a command without waiting, and skips the old joystick packet.
-- `executeCommand()`: runs the collected command.
+- `executeCommand()`: runs the collected command, or rejects it if it was too long.
 - `handleCommand(instruction, value)`: chooses what to do for each command letter.
 - `handlePanCommand(value)`: the `p` command: ball program, manual move or `p0`.
 - `parseBallProgram(value, counts, secondsPerBall)` and `isInteger(value)`: check the `p` value.
 - `handleFeederCommand(pauseMs)`: the `x` command.
+- `handleNewShotProgram()`, `handleAddShot(value)` and `handleGo(value)`: the `n`, `a` and `g` commands.
+- `parseNumberList(text, numbers, count)` and `isDecimal(text)`: check the `a` and `g` values.
 
 **Settings and status**
 

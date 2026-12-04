@@ -63,7 +63,7 @@
 /* Serial commands: one instruction character followed by an optional value, e.g. "p400", "x1500"                                                       */
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define MAX_STRING_LENGTH 10 //Longest command value; extra characters are dropped
+#define MAX_STRING_LENGTH 32 //Longest command value; a longer command is rejected
 
 #define INSTRUCTION_BYTES_SLIDER_PAN_TILT_SPEED 4 //Legacy binary joystick packet (4 + 6 bytes): read and ignored
 #define INSTRUCTION_STEP_MODE 'm' //Pan/tilt step mode: m1, m2, m4, m8, m16 (the slider always stays at full step)
@@ -79,13 +79,16 @@
 #define INSTRUCTION_INVERT_SLIDER 'j'
 #define INSTRUCTION_DEBUG_STATUS 'R'
 #define INSTRUCTION_SAVE_TO_EEPROM 'U'
+#define INSTRUCTION_NEW_SHOT_PROGRAM 'n' //Clears the shot program (and stops a running program)
+#define INSTRUCTION_ADD_SHOT 'a' //a<pan>,<tilt>,<top>,<bottom>,<balls>: adds a shot, e.g. a-400,500,750,0,3 (pan and tilt in steps from home)
+#define INSTRUCTION_RUN_SHOT_PROGRAM 'g' //g<seconds per ball> runs the shot program, e.g. g2; g0 stops
 #define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> feed balls at the current pan position, stopping the turret <pause ms> after each ball; x0 stops all feeding
 #define INSTRUCTION_BOTTOM_MOTOR_SPEED 'b' //Bottom launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
 #define INSTRUCTION_TOP_MOTOR_SPEED 'B' //Top launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.5.0"
+#define VERSION_NUMBER "3.6.0"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
