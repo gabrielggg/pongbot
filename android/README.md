@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** copy `pongbot-1.1-debug.apk` to the phone and open it. Android asks you to allow installing apps from that source (your file manager or browser) the first time.
+- **From an APK:** download [`apk/pongbot-1.1-debug.apk`](apk/pongbot-1.1-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.1-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
