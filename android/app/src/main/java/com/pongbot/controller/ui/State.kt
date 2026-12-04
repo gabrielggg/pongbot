@@ -312,9 +312,12 @@ object RobotReducer {
         return state.copy(
             status = status,
             run = run,
-            // The robot counts tilt the other way round from the 't' command, see the firmware's tiltMoveSteps()
-            panSteps = report.panAngle?.let { (it * Geometry.panStepsPerDegree(stepMode)).roundToLong() } ?: state.panSteps,
-            tiltSteps = report.tiltAngle?.let { (-it * Geometry.tiltStepsPerDegree(stepMode)).roundToLong() } ?: state.tiltSteps,
+            // Angles back to steps with the firmware's own steps per degree, whatever gear ratio it was built with.
+            // The robot counts tilt the other way round from the 't' command, see the firmware's tiltMoveSteps().
+            panSteps = report.panAngle?.let { (it * (report.panStepsPerDegree ?: Geometry.panStepsPerDegree(stepMode))).roundToLong() }
+                ?: state.panSteps,
+            tiltSteps = report.tiltAngle?.let { (-it * (report.tiltStepsPerDegree ?: Geometry.tiltStepsPerDegree(stepMode))).roundToLong() }
+                ?: state.tiltSteps,
             topWheel = report.topWheel ?: state.topWheel,
             bottomWheel = report.bottomWheel ?: state.bottomWheel,
         )

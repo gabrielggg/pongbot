@@ -2,6 +2,7 @@ package com.pongbot.controller.model
 
 import android.content.Context
 import com.pongbot.controller.robot.Commands
+import com.pongbot.controller.robot.Geometry
 import com.pongbot.controller.robot.PairedDevice
 import com.pongbot.controller.robot.ProgramSpec
 import org.json.JSONArray
@@ -123,9 +124,12 @@ class PresetStore(context: Context) {
         prefs.getString(KEY_CALIBRATION, null)?.let { text ->
             val o = JSONObject(text)
             val tests = o.getJSONArray("tests")
+            // Tilt angles were worked out with the tilt gear ratio of their day. App 1.1 used 64/21 and didn't say so.
+            val tiltScale = o.optDouble("tiltGearRatio", OLD_TILT_GEAR_RATIO) / Geometry.TILT_GEAR_RATIO
             Calibration(
                 behindEndLine = o.optDouble("behind", Calibration.DEFAULT_BEHIND_END_LINE),
-                tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it)) },
+                tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it)) }
+                    .map { it.copy(tiltDeg = it.tiltDeg * tiltScale) },
             )
         } ?: Calibration()
     } catch (e: Exception) {
@@ -135,7 +139,10 @@ class PresetStore(context: Context) {
     fun saveCalibration(calibration: Calibration) {
         val tests = JSONArray()
         calibration.tests.forEach { tests.put(writeTest(it)) }
-        val o = JSONObject().put("behind", calibration.behindEndLine).put("tests", tests)
+        val o = JSONObject()
+            .put("behind", calibration.behindEndLine)
+            .put("tiltGearRatio", Geometry.TILT_GEAR_RATIO)
+            .put("tests", tests)
         prefs.edit().putString(KEY_CALIBRATION, o.toString()).apply()
     }
 
@@ -230,6 +237,7 @@ class PresetStore(context: Context) {
         const val KEY_TARGET_PRESETS = "target_programs"
         const val KEY_TARGETS = "targets"
         const val KEY_CALIBRATION = "calibration"
+        const val OLD_TILT_GEAR_RATIO = 64.0 / 21.0
         const val KEY_DEVICE_ADDRESS = "device_address"
         const val KEY_DEVICE_NAME = "device_name"
     }

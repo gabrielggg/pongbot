@@ -144,6 +144,9 @@ data class RobotStatus(
     val tiltAngle: Double? = null,
     val panMaxSpeed: Double? = null,
     val tiltMaxSpeed: Double? = null,
+    /** Steps per degree the firmware itself uses, at the report's step mode (its max steps/s over its max speed). */
+    val panStepsPerDegree: Double? = null,
+    val tiltStepsPerDegree: Double? = null,
     val turretSpeed: Double? = null,
     val feeding: FeedingMode? = null,
     val program: ProgramSpec? = null,
@@ -179,6 +182,8 @@ data class RobotStatus(
         tiltAngle = tiltAngle ?: previous.tiltAngle,
         panMaxSpeed = panMaxSpeed ?: previous.panMaxSpeed,
         tiltMaxSpeed = tiltMaxSpeed ?: previous.tiltMaxSpeed,
+        panStepsPerDegree = panStepsPerDegree ?: previous.panStepsPerDegree,
+        tiltStepsPerDegree = tiltStepsPerDegree ?: previous.tiltStepsPerDegree,
         turretSpeed = turretSpeed ?: previous.turretSpeed,
         feeding = feeding ?: previous.feeding,
         program = program ?: previous.program,
@@ -344,6 +349,8 @@ class ReplyParser {
             tiltAngle = number(report["Tilt angle"]),
             panMaxSpeed = number(report["Pan max speed"]),
             tiltMaxSpeed = number(report["Tilt max speed"]),
+            panStepsPerDegree = ratio(report["Pan max steps/s"], report["Pan max speed"]),
+            tiltStepsPerDegree = ratio(report["Tilt max steps/s"], report["Tilt max speed"]),
             turretSpeed = number(report["Slider max speed"]),
             feeding = when (report["Feeding"]?.trim()) {
                 "off" -> FeedingMode.OFF
@@ -373,6 +380,12 @@ class ReplyParser {
     }
 
     private fun number(value: String?): Double? = value?.let { NUMBER.find(it)?.value?.toDoubleOrNull() }
+
+    private fun ratio(steps: String?, degrees: String?): Double? {
+        val s = number(steps) ?: return null
+        val d = number(degrees) ?: return null
+        return if (d > 0 && s > 0) s / d else null
+    }
 
     private fun shotProgramInfo(m: MatchResult) =
         ShotProgramInfo(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toDouble())

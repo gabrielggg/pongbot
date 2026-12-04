@@ -157,6 +157,9 @@ class ReplyParserTest {
         assertEquals(8, status.stepMode)
         assertEquals(10.625, status.panAngle!!, 1e-9)
         assertEquals(-36.914, status.tiltAngle!!, 1e-9)
+        // The firmware's own steps per degree come with the report, so angles can be turned back into steps exactly
+        assertEquals(37.647, status.panStepsPerDegree!!, 0.001)
+        assertEquals(13.545, status.tiltStepsPerDegree!!, 0.001)
         assertEquals(100.0, status.turretSpeed!!, 1e-9)
         assertEquals(FeedingMode.PROGRAM, status.feeding)
         assertEquals(ProgramSpec(3, 5, 3, 2.0), status.program)

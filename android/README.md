@@ -50,11 +50,11 @@ A program of up to 16 targets anywhere on the player's half. Each target has its
 Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that depends on the spin:
 
 - The starting point is your tested shots. Topspin (`B750 b0 t500`) and Backspin (`B500 b600 t450`) both land about 15 cm before the end line. A shot without a tested tilt starts in between.
-- For shorter balls the app lowers the tilt. How much comes from a flight model of a table tennis ball with drag and spin. Topspin dives, so it needs a bigger change of tilt for the same change of length: about 5 cm per degree, against 7.5 with no spin and 10 with backspin. A short topspin ball is about 15° lower than a long one.
+- For shorter balls the app lowers the tilt. How much comes from a flight model of a table tennis ball with drag and spin. At `t500` the gun is about level and the tested shots still land long, so the balls are fast (about 10 to 19 m/s, depending on how high the gun is). A degree of tilt then moves the landing about 14 cm with topspin, 16 with no spin and 20 with strong backspin; a degree is about 13.5 tilt steps. Before any test balls, a mid-table topspin ball goes at about `t462` and a short one at about `t426`, against `t500` for a long one.
+- A fast ball can't come down steeply. Lowering the tilt sends it into the net before it lands much shorter than mid-table, so tilt alone reaches roughly 1.8 to 2.5 m from the robot's end line, depending on the gun's height. For short balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it learns its own heights from its own test balls. The app warns about targets shorter than 2 m until a test ball has landed there.
 - These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
 - Each mark corrects the height for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
 - **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all. **Robot behind its end line** is where the ball leaves the robot: 10 cm unless you change it.
-- A fast ball can't drop steeply enough to land just behind the net. The app warns when a target is very short. A slower shot (lower wheel speeds, saved in the Spin tab) reaches shorter.
 
 #### Zones
 
@@ -93,6 +93,7 @@ Everything the app sends and the robot answers. Quick buttons send common comman
 
 ## Things to know
 
+- The app reads the robot's own steps per degree from its status report, so its positions stay right even if the firmware is built with another gear ratio.
 - The firmware doesn't answer the tilt command, so the app counts tilt steps itself from home. The robot's status report and `h` set it right again. After a target program ends, the app asks for a status report, because the robot may already have turned to the next target.
 - Targets are aimed from home. Make home the same every time: the robot pointing at the middle of the table, at the tilt you tested the shots from. That's normally where it rests when you switch it on. Test balls learned with one home are wrong for another.
 - If left and right look swapped after a few test balls, the app says so. Turn on **Reverse pan** in the Robot tab and undo those test balls.

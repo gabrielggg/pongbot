@@ -123,6 +123,24 @@ class PongbotViewModelTest {
     }
 
     @Test
+    fun savedTestBallsKeepTheirStepsWhenTheTiltRatioChanges() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("pongbot", 0)
+        // App 1.1 didn't say which ratio it used: 64/21, the same as now
+        prefs.edit().putString(
+            "calibration",
+            """{"behind":0.1,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":36.914,"landing":"spot","depth":2.5,"lateral":0}]}""",
+        ).commit()
+        assertEquals(36.914, PongbotViewModel(app).state.value.calibration.tests.single().tiltDeg, 0.001)
+        // Saved with a 5/4 ratio, where 500 steps were 90°: the same 500 steps are 36.9° now
+        prefs.edit().putString(
+            "calibration",
+            """{"behind":0.1,"tiltGearRatio":1.25,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":90.0,"landing":"spot","depth":2.5,"lateral":0}]}""",
+        ).commit()
+        assertEquals(36.914, PongbotViewModel(app).state.value.calibration.tests.single().tiltDeg, 0.01)
+    }
+
+    @Test
     fun editingTargets() {
         vm.clearTargets()
         vm.addTarget(TablePoint(2.62, -0.45)) // Snaps to long left

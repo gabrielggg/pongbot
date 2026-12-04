@@ -178,10 +178,10 @@ object SampleStates {
 
     private val learned = Calibration(
         tests = listOf(
-            TestBall(Wheels(750, 0), 13.2, 37.4, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
-            TestBall(Wheels(750, 0), 13.0, 38.1, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
-            TestBall(Wheels(750, 0), -10.9, 36.8, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
-            TestBall(Wheels(500, 600), 0.0, 25.0, Landing.Net, TablePoint(1.82, 0.0)),
+            TestBall(Wheels(750, 0), 10.9, 37.0, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), 11.4, 37.9, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(500, 600), 0.0, 30.5, Landing.Net, TablePoint(1.82, 0.0)),
+            TestBall(Wheels(750, 0), -10.6, 36.9, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
         ),
     )
 

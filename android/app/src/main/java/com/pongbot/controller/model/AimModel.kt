@@ -46,7 +46,7 @@ data class Calibration(
 }
 
 enum class AimWarning(val message: String) {
-    VERY_SHORT("Very short: the ball may hit the net. A slower spin reaches shorter."),
+    VERY_SHORT("Short for these wheels: tilting down may put the ball in the net. Slower wheels reach shorter."),
     NET("A test ball this low hit the net."),
     LONG("A test ball this high went long."),
     OUT_OF_REACH("Out of the robot's reach: aimed as close as it can."),
@@ -82,8 +82,12 @@ data class DepthFit(val anchorDeg: Double, val rangeAtAnchor: Double, val metres
  * pair of wheel speeds gets its own line of distance against tilt:
  *  - It starts at the tested shots: Topspin (B750 b0) at t500 and Backspin (B500 b600) at t450 both land about 15 cm
  *    before the far end line. Other wheels start from their preset's tilt, or from a tilt between those two.
- *  - Its slope (how much further a degree of tilt sends the ball) comes from a flight model with drag and spin:
- *    about 5 cm per degree with strong topspin, 7.5 with none and 10 with strong backspin, since topspin dives.
+ *  - Its slope (how much further a degree of tilt sends the ball) comes from a flight model with drag and spin.
+ *    At t500 the gun is about level and the tested shots still land long, so the balls are fast (10 to 19 m/s,
+ *    depending on how high the gun is): a degree of tilt moves them about 14 cm with strong topspin, 16 with none
+ *    and 20 with strong backspin. A degree is about 13.5 tilt steps at 1/8 step.
+ *  - A fast ball can't come down steeply: lowering the tilt sends it into the net before it lands much short of
+ *    mid-table. Short balls need slower wheels, which get their own line from their own test balls.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
  *    Test balls also correct pan, for all wheels together.
  */
@@ -215,7 +219,8 @@ class AimModel(private val calibration: Calibration) {
         val TESTED = listOf(TestedShot(750, 0, 500), TestedShot(500, 600, 450))
         private const val TESTED_STEP_MODE = 8
 
-        const val VERY_SHORT_DEPTH = 1.80
+        /** Shorter than this, a fast ball tilted down may not clear the net (unless a test ball landed there). */
+        const val VERY_SHORT_DEPTH = 2.0
         private const val MAX_TILT_BELOW_ANCHOR = 40.0
         private const val MAX_TILT_ABOVE_ANCHOR = 25.0
         private const val SAME_HEIGHT_DEG = 0.25
@@ -241,10 +246,14 @@ class AimModel(private val calibration: Calibration) {
             return if (sum == 0) 0.0 else ((top - bottom).toDouble() / sum).coerceIn(-1.0, 1.0)
         }
 
-        /** How much further a degree more tilt sends the ball, from the flight model: topspin dives, backspin floats. */
+        /**
+         * How much further a degree more tilt sends the ball, from the flight model for the tested shots: launched
+         * about level and still landing long, so fast. Topspin dives, backspin floats. Erring towards a steep line
+         * makes a first test ball land a little long rather than in the net, and a mark on the table teaches more.
+         */
         fun priorMetresPerDegree(top: Int, bottom: Int): Double {
             val s = spinRatio(top, bottom)
-            val cmPerDegree = if (s >= 0) 7.5 - 2.5 * s else 7.5 + 2.8 * -s
+            val cmPerDegree = if (s >= 0) 16.0 - 2.0 * s else 16.0 + 4.0 * -s
             return cmPerDegree / 100.0
         }
 

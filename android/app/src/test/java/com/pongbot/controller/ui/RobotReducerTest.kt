@@ -110,6 +110,8 @@ class RobotReducerTest {
             stepMode = 8,
             panAngle = 10.625,
             tiltAngle = -36.914,
+            panStepsPerDegree = 37.647,
+            tiltStepsPerDegree = 13.545,
             feeding = FeedingMode.OFF,
             topWheel = 750,
             bottomWheel = 0,
@@ -118,8 +120,16 @@ class RobotReducerTest {
         assertEquals(400L, state.panSteps)
         // The robot counts tilt the opposite way to the 't' command
         assertEquals(500L, state.tiltSteps)
+        assertEquals(36.914, state.tiltDegrees, 0.01)
         assertEquals(750, state.wheel(Wheel.TOP))
         assertEquals(0, state.wheel(Wheel.BOTTOM))
+    }
+
+    @Test
+    fun anglesAreReadWithTheFirmwaresOwnRatio() {
+        // Firmware built with another tilt gear ratio (here 5/4) reports other angles for the same steps
+        val report = RobotStatus(stepMode = 8, tiltAngle = -90.0, tiltStepsPerDegree = 5.5556)
+        assertEquals(500L, RobotState().after(RobotEvent.StatusReport(report)).tiltSteps)
     }
 
     @Test
