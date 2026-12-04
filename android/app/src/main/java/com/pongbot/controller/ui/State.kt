@@ -122,7 +122,8 @@ data class TestState(
     val point: TablePoint,
     val spin: SpinChoice,
     val panDeg: Double,
-    val tiltDeg: Double,
+    /** Tilt steps from home at 1/8 step. */
+    val tilt8: Double,
     val phase: TestPhase,
 )
 
@@ -158,6 +159,12 @@ data class UiState(
         get() = robot.run.mode == FeedingMode.PROGRAM && robot.run.program != null && !drill.sameBalls(robot.run.program)
 
     val aimModel: AimModel get() = AimModel(calibration)
+
+    /** The gun's angle above level (negative: below) at the robot's tilt. */
+    val tiltAboveLevel: Double get() = calibration.tilt.aboveLevel(robot.tiltSteps.toDouble(), robot.stepMode)
+
+    /** Tilt steps per degree in the current step mode, from the tilt settings. */
+    val tiltStepsPerDegree: Double get() = calibration.tilt.stepsPerDegree(robot.stepMode)
 
     val selected: Target? get() = targets.target(selectedTarget)
 

@@ -178,10 +178,10 @@ object SampleStates {
 
     private val learned = Calibration(
         tests = listOf(
-            TestBall(Wheels(750, 0), 10.9, 37.0, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
-            TestBall(Wheels(750, 0), 11.4, 37.9, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
-            TestBall(Wheels(500, 600), 0.0, 30.5, Landing.Net, TablePoint(1.82, 0.0)),
-            TestBall(Wheels(750, 0), -10.6, 36.9, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
+            TestBall(Wheels(750, 0), 10.9, 501.0, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), 11.4, 513.0, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(500, 600), 0.0, 413.0, Landing.Net, TablePoint(1.82, 0.0)),
+            TestBall(Wheels(750, 0), -10.6, 500.0, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
         ),
     )
 
@@ -216,7 +216,7 @@ object SampleStates {
             point = shortLong.targets[1].point,
             spin = shortLong.targets[1].spin,
             panDeg = 10.5,
-            tiltDeg = 36.9,
+            tilt8 = 500.0,
             phase = TestPhase.MARKING,
         ),
     )

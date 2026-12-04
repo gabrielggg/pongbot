@@ -19,20 +19,52 @@ sealed interface Landing {
     data object Long : Landing
 }
 
-/** A test ball: the wheels and aim it was fired with (degrees from home) and where it landed. */
+/** A test ball: the wheels and aim it was fired with and where it landed. */
 data class TestBall(
     val wheels: Wheels,
+    /** Pan angle from home. */
     val panDeg: Double,
-    val tiltDeg: Double,
+    /** Tilt steps from home at 1/8 step: what the robot really did, whatever the angle settings say later. */
+    val tilt8: Double,
     val landing: Landing,
     /** What it was aimed at. */
     val aimedAt: TablePoint? = null,
 )
 
+/**
+ * How the gun's angle follows the tilt steps. Angles are counted as on pongbot: 0° points the gun straight down and
+ * 90° is level. The gun rests below level when the robot is switched on (home), and [levelSteps] from there it's level.
+ */
+data class TiltGeometry(
+    /** Tilt steps from home, at 1/8 step, that make the gun level: t500 on pongbot. */
+    val levelSteps: Int = DEFAULT_LEVEL_STEPS,
+    /** The gun's angle at home, if measured. Null: worked out from the firmware's tilt gear ratio. */
+    val restAngle: Double? = null,
+) {
+    /** Tilt steps per degree at 1/8 step: from rest to level is 90° − the rest angle, in [levelSteps] steps. */
+    val stepsPerDegree8: Double
+        get() = restAngle?.let { levelSteps / (LEVEL_ANGLE - it) } ?: Geometry.tiltStepsPerDegree(8)
+
+    /** The gun's angle at home: measured, or from the gear ratio (about 53° for t500 at 64/21). */
+    val restAngleShown: Double get() = restAngle ?: (LEVEL_ANGLE - levelSteps / Geometry.tiltStepsPerDegree(8))
+
+    fun stepsPerDegree(stepMode: Int): Double = stepsPerDegree8 * stepMode / 8.0
+
+    /** Degrees above level (negative: below) for a tilt position in steps from home at [stepMode]. */
+    fun aboveLevel(tiltSteps: Double, stepMode: Int): Double = (tiltSteps * 8.0 / stepMode - levelSteps) / stepsPerDegree8
+
+    companion object {
+        const val LEVEL_ANGLE = 90.0
+        const val DEFAULT_LEVEL_STEPS = 500
+        const val MAX_REST_ANGLE = 85.0
+    }
+}
+
 /** Everything the app has learned about where the robot's balls go. */
 data class Calibration(
     /** How far behind its own end line the robot launches the ball, in metres. */
     val behindEndLine: Double = DEFAULT_BEHIND_END_LINE,
+    val tilt: TiltGeometry = TiltGeometry(),
     val tests: List<TestBall> = emptyList(),
 ) {
     fun testsWith(wheels: Wheels): List<TestBall> = tests.filter { it.wheels == wheels }
@@ -61,6 +93,8 @@ data class Aim(
     /** Landed test balls with these wheels behind the height. 0: worked out from the tested shots alone. */
     val depthTests: Int,
     val warnings: List<AimWarning> = emptyList(),
+    /** The gun's angle above level (negative: below). */
+    val aboveLevelDeg: Double = 0.0,
 )
 
 /** Pan correction learned from test balls: pan angle = scale × direction to the target + offset. */
@@ -85,7 +119,8 @@ data class DepthFit(val anchorDeg: Double, val rangeAtAnchor: Double, val metres
  *  - Its slope (how much further a degree of tilt sends the ball) comes from a flight model with drag and spin.
  *    At t500 the gun is about level and the tested shots still land long, so the balls are fast (10 to 19 m/s,
  *    depending on how high the gun is): a degree of tilt moves them about 14 cm with strong topspin, 16 with none
- *    and 20 with strong backspin. A degree is about 13.5 tilt steps at 1/8 step.
+ *    and 20 with strong backspin. Degrees become steps through [TiltGeometry]: about 13.5 steps per degree from
+ *    the gear ratio, or what a measured rest angle says.
  *  - A fast ball can't come down steeply: lowering the tilt sends it into the net before it lands much short of
  *    mid-table. Short balls need slower wheels, which get their own line from their own test balls.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
@@ -93,6 +128,11 @@ data class DepthFit(val anchorDeg: Double, val rangeAtAnchor: Double, val metres
  */
 class AimModel(private val calibration: Calibration) {
     private val panFit: PanFit by lazy { fitPan() }
+
+    /** Tilt degrees in this model are degrees from home, at this many steps per degree (1/8 step). */
+    private val tiltPerDeg8 = calibration.tilt.stepsPerDegree8
+
+    private val TestBall.tiltDeg: Double get() = tilt8 / tiltPerDeg8
 
     fun panFit(): PanFit = panFit
 
@@ -109,7 +149,7 @@ class AimModel(private val calibration: Calibration) {
         var outOfReach = tiltDeg != rawTilt
 
         val panPerDeg = Geometry.panStepsPerDegree(stepMode)
-        val tiltPerDeg = Geometry.tiltStepsPerDegree(stepMode)
+        val tiltPerDeg = calibration.tilt.stepsPerDegree(stepMode)
         val panSteps = (panDeg * panPerDeg).roundToInt().coerceIn(-Commands.MAX_SHOT_POSITION, Commands.MAX_SHOT_POSITION)
         val tiltSteps = (tiltDeg * tiltPerDeg).roundToInt().coerceIn(-Commands.MAX_SHOT_POSITION, Commands.MAX_SHOT_POSITION)
         if (abs(panSteps / panPerDeg - panDeg) > 0.5 || abs(tiltSteps / tiltPerDeg - tiltDeg) > 0.5) outOfReach = true
@@ -123,12 +163,21 @@ class AimModel(private val calibration: Calibration) {
         if (tests.any { it.landing == Landing.Net && it.tiltDeg >= tiltDeg - SAME_HEIGHT_DEG }) warnings += AimWarning.NET
         if (tests.any { it.landing == Landing.Long && it.tiltDeg <= tiltDeg + SAME_HEIGHT_DEG }) warnings += AimWarning.LONG
         if (outOfReach) warnings += AimWarning.OUT_OF_REACH
-        return Aim(panSteps / panPerDeg, tiltDeg, panSteps, tiltSteps, depth.tests, warnings)
+        return Aim(
+            panSteps / panPerDeg,
+            tiltDeg,
+            panSteps,
+            tiltSteps,
+            depth.tests,
+            warnings,
+            aboveLevelDeg = calibration.tilt.aboveLevel(tiltSteps.toDouble(), stepMode),
+        )
     }
 
     /** The distance line for these wheels near [range], from the tested shots, the flight model and test balls. */
     fun depthFit(spin: SpinChoice, range: Double, stepMode: Int): DepthFit {
-        val anchor = spin.tilt?.let { it / Geometry.tiltStepsPerDegree(stepMode) } ?: defaultAnchorDeg(spin.top, spin.bottom)
+        // A preset's tilt is in steps of the current step mode, like the 't' moves that apply it
+        val anchor = (spin.tilt?.let { it * 8.0 / stepMode } ?: defaultAnchorSteps8(spin.top, spin.bottom)) / tiltPerDeg8
         val rangeAtAnchor = TESTED_DEPTH + calibration.behindEndLine
         val slope = priorMetresPerDegree(spin.top, spin.bottom)
 
@@ -217,7 +266,6 @@ class AimModel(private val calibration: Calibration) {
         /** Where the tested shots landed: "almost at the edge of the table". */
         const val TESTED_DEPTH = Table.LONG
         val TESTED = listOf(TestedShot(750, 0, 500), TestedShot(500, 600, 450))
-        private const val TESTED_STEP_MODE = 8
 
         /** Shorter than this, a fast ball tilted down may not clear the net (unless a test ball landed there). */
         const val VERY_SHORT_DEPTH = 2.0
@@ -257,16 +305,16 @@ class AimModel(private val calibration: Calibration) {
             return cmPerDegree / 100.0
         }
 
-        /** The tilt that should land long, for wheels without a tested tilt: in line with the tested shots by their spin. */
-        fun defaultAnchorDeg(top: Int, bottom: Int): Double {
-            val perDeg = Geometry.tiltStepsPerDegree(TESTED_STEP_MODE)
+        /**
+         * The tilt (steps from home at 1/8 step) that should land long, for wheels without a tested tilt: in line with
+         * the tested shots by their spin.
+         */
+        fun defaultAnchorSteps8(top: Int, bottom: Int): Double {
             val (a, b) = TESTED.sortedBy { spinRatio(it.top, it.bottom) }
             val sa = spinRatio(a.top, a.bottom)
             val sb = spinRatio(b.top, b.bottom)
-            val ta = a.tiltSteps / perDeg
-            val tb = b.tiltSteps / perDeg
             val s = spinRatio(top, bottom)
-            return ta + (tb - ta) * (s - sa) / (sb - sa)
+            return a.tiltSteps + (b.tiltSteps - a.tiltSteps) * (s - sa) / (sb - sa)
         }
     }
 }

@@ -17,6 +17,7 @@ import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.model.TargetProgram
 import com.pongbot.controller.model.TestBall
+import com.pongbot.controller.model.TiltGeometry
 import com.pongbot.controller.robot.Axis
 import com.pongbot.controller.robot.BluetoothAccess
 import com.pongbot.controller.robot.Commands
@@ -50,6 +51,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class PongbotViewModel(application: Application) : AndroidViewModel(application), PongbotActions {
     private val bluetooth = BluetoothAccess(application)
@@ -366,7 +368,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         _state.update {
             it.copy(
                 selectedTarget = id,
-                test = TestState(id, target.point, target.spin, aim.panDeg, aim.tiltDeg, TestPhase.SENDING),
+                test = TestState(id, target.point, target.spin, aim.panDeg, aim.tiltSteps * 8.0 / current.robot.stepMode, TestPhase.SENDING),
             )
         }
         launchUpload(
@@ -412,6 +414,17 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         message("Aim reset to the tested shots")
     }
 
+    override fun setLevelTilt(steps: Int) {
+        val calibration = _state.value.calibration
+        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(levelSteps = steps.coerceIn(MIN_LEVEL_TILT, Commands.MAX_SHOT_POSITION))))
+    }
+
+    override fun setRestAngle(degrees: Double?) {
+        val calibration = _state.value.calibration
+        val angle = degrees?.coerceIn(0.0, TiltGeometry.MAX_REST_ANGLE)
+        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(restAngle = angle)))
+    }
+
     override fun setBehindEndLine(metres: Double) =
         saveCalibration(_state.value.calibration.copy(behindEndLine = ((metres * 100).roundToInt() / 100.0).coerceIn(0.0, MAX_BEHIND_END_LINE)))
 
@@ -420,7 +433,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         val test = current.test ?: return
         if (test.phase != TestPhase.MARKING) return
         _state.update { it.copy(test = null) }
-        saveCalibration(current.calibration.plus(TestBall(test.spin.wheels, test.panDeg, test.tiltDeg, landing, test.point)))
+        saveCalibration(current.calibration.plus(TestBall(test.spin.wheels, test.panDeg, test.tilt8, landing, test.point)))
         message(describeLanding(test.point, landing))
     }
 
@@ -681,6 +694,12 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun tiltToHome() = moveTiltBy(-_state.value.robot.tiltSteps)
 
+    override fun tiltToLevel() {
+        val current = _state.value
+        val level = (current.calibration.tilt.levelSteps * current.robot.stepMode / 8.0).roundToLong()
+        moveTiltBy(level - current.robot.tiltSteps)
+    }
+
     override fun setHome() {
         if (send(Commands.SET_HOME)) _state.update { it.copy(robot = it.robot.copy(panSteps = 0, tiltSteps = 0)) }
     }
@@ -801,5 +820,6 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         const val TEST_SECONDS_PER_BALL = 3.0
         const val ON_TARGET_CM = 4
         const val MAX_BEHIND_END_LINE = 1.5
+        const val MIN_LEVEL_TILT = 10
     }
 }

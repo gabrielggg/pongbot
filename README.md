@@ -262,7 +262,7 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 ### Tilt: `t`
 
-**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. No reply.
+**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. On pongbot the gun rests pointing down when it's switched on (home), and `t500` makes it about level. No reply.
 
 ### Home, drivers and step mode: `h`, `e`, `m`
 

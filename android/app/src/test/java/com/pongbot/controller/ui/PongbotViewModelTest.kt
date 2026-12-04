@@ -123,21 +123,27 @@ class PongbotViewModelTest {
     }
 
     @Test
-    fun savedTestBallsKeepTheirStepsWhenTheTiltRatioChanges() {
+    fun savedTestBallsComeBackInSteps() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val prefs = app.getSharedPreferences("pongbot", 0)
-        // App 1.1 didn't say which ratio it used: 64/21, the same as now
-        prefs.edit().putString(
-            "calibration",
-            """{"behind":0.1,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":36.914,"landing":"spot","depth":2.5,"lateral":0}]}""",
-        ).commit()
-        assertEquals(36.914, PongbotViewModel(app).state.value.calibration.tests.single().tiltDeg, 0.001)
-        // Saved with a 5/4 ratio, where 500 steps were 90°: the same 500 steps are 36.9° now
-        prefs.edit().putString(
-            "calibration",
-            """{"behind":0.1,"tiltGearRatio":1.25,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":90.0,"landing":"spot","depth":2.5,"lateral":0}]}""",
-        ).commit()
-        assertEquals(36.914, PongbotViewModel(app).state.value.calibration.tests.single().tiltDeg, 0.01)
+        fun reload(json: String) = run {
+            prefs.edit().putString("calibration", json).commit()
+            PongbotViewModel(app).state.value.calibration
+        }
+        // App 1.1 kept tilt in degrees from home at 64/21 and didn't say so: 36.914° was t500
+        val old = reload("""{"behind":0.1,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":36.914,"landing":"spot","depth":2.5,"lateral":0}]}""")
+        assertEquals(500.0, old.tests.single().tilt8, 0.05)
+        // A save that names its ratio: 90° at 5/4 was t500 too
+        val named = reload("""{"behind":0.1,"tiltGearRatio":1.25,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":90.0,"landing":"spot","depth":2.5,"lateral":0}]}""")
+        assertEquals(500.0, named.tests.single().tilt8, 0.05)
+        // Today's saves keep steps, and the tilt settings
+        vm.setLevelTilt(480)
+        vm.setRestAngle(40.0)
+        val saved = PongbotViewModel(app).state.value.calibration
+        assertEquals(480, saved.tilt.levelSteps)
+        assertEquals(40.0, saved.tilt.restAngle!!, 0.0)
+        vm.setRestAngle(null)
+        assertEquals(null, PongbotViewModel(app).state.value.calibration.tilt.restAngle)
     }
 
     @Test

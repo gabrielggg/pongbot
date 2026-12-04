@@ -45,6 +45,10 @@ interface PongbotActions {
     fun undoLastTest() {}
     fun resetCalibration() {}
     fun setBehindEndLine(metres: Double) {}
+    fun setLevelTilt(steps: Int) {}
+
+    /** The gun's measured angle at rest (0° straight down, 90° level), or null to use the gear ratio. */
+    fun setRestAngle(degrees: Double?) {}
 
     // Drill: three zones (ball program)
     fun setCount(side: Side, count: Int) {}
@@ -74,6 +78,9 @@ interface PongbotActions {
     fun setTiltJog(steps: Int) {}
     fun panToHome() {}
     fun tiltToHome() {}
+
+    /** Tilt to where the gun is level (t500 on pongbot). */
+    fun tiltToLevel() {}
     fun setHome() {}
     fun setFeedPause(ms: Int) {}
     fun startFeeding() {}

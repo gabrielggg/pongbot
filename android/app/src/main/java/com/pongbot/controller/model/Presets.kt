@@ -124,12 +124,15 @@ class PresetStore(context: Context) {
         prefs.getString(KEY_CALIBRATION, null)?.let { text ->
             val o = JSONObject(text)
             val tests = o.getJSONArray("tests")
-            // Tilt angles were worked out with the tilt gear ratio of their day. App 1.1 used 64/21 and didn't say so.
-            val tiltScale = o.optDouble("tiltGearRatio", OLD_TILT_GEAR_RATIO) / Geometry.TILT_GEAR_RATIO
+            // Older saves kept tilt in degrees from home, worked out with a tilt gear ratio (64/21 if they don't say)
+            val oldStepsPerDegree = Geometry.STEPS_PER_REV * 8 * o.optDouble("tiltGearRatio", OLD_TILT_GEAR_RATIO) / 360.0
             Calibration(
                 behindEndLine = o.optDouble("behind", Calibration.DEFAULT_BEHIND_END_LINE),
-                tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it)) }
-                    .map { it.copy(tiltDeg = it.tiltDeg * tiltScale) },
+                tilt = TiltGeometry(
+                    levelSteps = o.optInt("levelTilt", TiltGeometry.DEFAULT_LEVEL_STEPS),
+                    restAngle = if (o.has("restAngle")) o.getDouble("restAngle") else null,
+                ),
+                tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it), oldStepsPerDegree) },
             )
         } ?: Calibration()
     } catch (e: Exception) {
@@ -141,8 +144,9 @@ class PresetStore(context: Context) {
         calibration.tests.forEach { tests.put(writeTest(it)) }
         val o = JSONObject()
             .put("behind", calibration.behindEndLine)
-            .put("tiltGearRatio", Geometry.TILT_GEAR_RATIO)
+            .put("levelTilt", calibration.tilt.levelSteps)
             .put("tests", tests)
+        calibration.tilt.restAngle?.let { o.put("restAngle", it) }
         prefs.edit().putString(KEY_CALIBRATION, o.toString()).apply()
     }
 
@@ -183,7 +187,7 @@ class PresetStore(context: Context) {
         return JSONObject().put("seconds", program.secondsPerBall).put("targets", array)
     }
 
-    private fun readTest(o: JSONObject): TestBall? {
+    private fun readTest(o: JSONObject, oldStepsPerDegree: Double): TestBall? {
         val landing = when (o.getString("landing")) {
             "spot" -> Landing.Spot(TablePoint(o.getDouble("depth"), o.getDouble("lateral")))
             "net" -> Landing.Net
@@ -191,7 +195,8 @@ class PresetStore(context: Context) {
             else -> return null
         }
         val aimedAt = if (o.has("aimDepth")) TablePoint(o.getDouble("aimDepth"), o.getDouble("aimLateral")) else null
-        return TestBall(Wheels(o.getInt("top"), o.getInt("bottom")), o.getDouble("pan"), o.getDouble("tilt"), landing, aimedAt)
+        val tilt8 = if (o.has("tilt8")) o.getDouble("tilt8") else o.getDouble("tilt") * oldStepsPerDegree
+        return TestBall(Wheels(o.getInt("top"), o.getInt("bottom")), o.getDouble("pan"), tilt8, landing, aimedAt)
     }
 
     private fun writeTest(test: TestBall): JSONObject {
@@ -199,7 +204,7 @@ class PresetStore(context: Context) {
             .put("top", test.wheels.top)
             .put("bottom", test.wheels.bottom)
             .put("pan", test.panDeg)
-            .put("tilt", test.tiltDeg)
+            .put("tilt8", test.tilt8)
         when (val landing = test.landing) {
             is Landing.Spot -> o.put("landing", "spot").put("depth", landing.point.depth).put("lateral", landing.point.lateral)
             Landing.Net -> o.put("landing", "net")

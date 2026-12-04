@@ -49,8 +49,11 @@ class AimModelTest {
     private val noSpin = SpinChoice("No spin", 600, 600, null)
     private val longCenter = TablePoint(Table.LONG, 0.0)
 
-    /** Where Topspin's tested t500 is, in degrees from home: about 90°. */
+    /** Where Topspin's tested t500 is, in degrees from home with the gear ratio: about 37°. */
     private val t500 = 500 / Geometry.tiltStepsPerDegree(8)
+
+    /** Test balls keep their tilt in steps at 1/8 step. */
+    private fun tilt8(degreesFromHome: Double) = degreesFromHome * Geometry.tiltStepsPerDegree(8)
 
     @Test
     fun theTestedShotsAimWhereTheyWereTested() {
@@ -103,6 +106,40 @@ class AimModelTest {
     }
 
     @Test
+    fun tiltAnglesCountFromLevel() {
+        val gearing = TiltGeometry()
+        assertEquals(53.1, gearing.restAngleShown, 0.1) // 90° − 500 steps at 64/21
+        assertEquals(0.0, gearing.aboveLevel(500.0, 8), 1e-9)
+        assertEquals(-3.69, gearing.aboveLevel(450.0, 8), 0.01)
+        assertEquals(0.0, gearing.aboveLevel(1000.0, 16), 1e-9)
+        val measured = TiltGeometry(restAngle = 37.5) // 500 steps turn the gun 52.5°
+        assertEquals(500 / 52.5, measured.stepsPerDegree8, 1e-9)
+        assertEquals(-5.25, measured.aboveLevel(450.0, 8), 0.01)
+    }
+
+    @Test
+    fun aMeasuredRestAngleChangesHowManyStepsADegreeIs() {
+        val short = TablePoint(Table.SHORT, 0.0)
+        val gearing = AimModel(Calibration()).aim(short, topspin, 8)
+        val measured = AimModel(Calibration(tilt = TiltGeometry(restAngle = 37.5))).aim(short, topspin, 8)
+        // The same 5.5° lower is fewer steps when a step is a bigger angle
+        assertEquals(426.0, gearing.tiltSteps.toDouble(), 2.0)
+        assertEquals(448.0, measured.tiltSteps.toDouble(), 2.0)
+        assertEquals(gearing.aboveLevelDeg, measured.aboveLevelDeg, 0.1)
+    }
+
+    @Test
+    fun testBallsInStepsHoldWhateverTheAngleSettings() {
+        // Three balls at t470 landed mid-table: aiming there again uses t470, whatever a degree is
+        var tests = Calibration()
+        repeat(3) { tests = tests.plus(TestBall(topspin.wheels, 0.0, 470.0, Landing.Spot(TablePoint(Table.MID, 0.0)))) }
+        val mid = TablePoint(Table.MID, 0.0)
+        for (tilt in listOf(TiltGeometry(), TiltGeometry(restAngle = 37.5), TiltGeometry(levelSteps = 520, restAngle = 30.0))) {
+            assertEquals(470.0, AimModel(tests.copy(tilt = tilt)).aim(mid, topspin, 8).tiltSteps.toDouble(), 3.0)
+        }
+    }
+
+    @Test
     fun stepsFollowTheStepMode() {
         val model = AimModel(Calibration())
         val target = TablePoint(Table.MID, 0.4)
@@ -133,7 +170,7 @@ class AimModelTest {
         val missBefore = distance(realLanding(before), TablePoint(Table.MID, 0.3))
         for (target in practice) {
             val aim = AimModel(calibration).aim(target, topspin, 8)
-            calibration = calibration.plus(TestBall(topspin.wheels, aim.panDeg, aim.tiltDeg, Landing.Spot(realLanding(aim)), target))
+            calibration = calibration.plus(TestBall(topspin.wheels, aim.panDeg, aim.tiltSteps.toDouble(), Landing.Spot(realLanding(aim)), target))
         }
         val model = AimModel(calibration)
         for (target in listOf(TablePoint(Table.MID, 0.3), TablePoint(2.45, -0.6), TablePoint(1.95, 0.0))) {
@@ -154,12 +191,12 @@ class AimModelTest {
     fun netAndLongMarksMoveTheAim() {
         val target = TablePoint(Table.SHORT, 0.0)
         val start = AimModel(Calibration()).aim(target, topspin, 8)
-        val afterNet = AimModel(Calibration().plus(TestBall(topspin.wheels, start.panDeg, start.tiltDeg, Landing.Net, target)))
+        val afterNet = AimModel(Calibration().plus(TestBall(topspin.wheels, start.panDeg, start.tiltSteps.toDouble(), Landing.Net, target)))
             .aim(target, topspin, 8)
         assertTrue("net: ${afterNet.tiltSteps} > ${start.tiltSteps}", afterNet.tiltSteps > start.tiltSteps)
 
         val long = AimModel(Calibration()).aim(longCenter, topspin, 8)
-        val afterLong = AimModel(Calibration().plus(TestBall(topspin.wheels, long.panDeg, long.tiltDeg, Landing.Long, longCenter)))
+        val afterLong = AimModel(Calibration().plus(TestBall(topspin.wheels, long.panDeg, long.tiltSteps.toDouble(), Landing.Long, longCenter)))
             .aim(longCenter, topspin, 8)
         assertTrue("long: ${afterLong.tiltSteps} < ${long.tiltSteps}", afterLong.tiltSteps < long.tiltSteps)
     }
@@ -170,18 +207,18 @@ class AimModelTest {
         // A fast ball tilted down soon meets the net: short targets get a warning until a test ball lands there
         assertTrue(AimWarning.VERY_SHORT in model.aim(TablePoint(Table.SHORT, 0.0), topspin, 8).warnings)
         assertFalse(AimWarning.VERY_SHORT in model.aim(TablePoint(Table.MID, 0.0), topspin, 8).warnings)
-        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, t500 - 5, Landing.Spot(TablePoint(1.85, 0.0))))
+        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 5), Landing.Spot(TablePoint(1.85, 0.0))))
         assertFalse(AimWarning.VERY_SHORT in AimModel(landedShort).aim(TablePoint(Table.SHORT, 0.0), topspin, 8).warnings)
 
         // Three balls 10° below t500 landed 1.9 m out, but one a little higher hit the net: aiming there again gets a warning
         var calibration = Calibration()
-        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, t500 - 10, Landing.Spot(TablePoint(1.9, 0.0)))) }
-        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, t500 - 9.5, Landing.Net))
+        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 10), Landing.Spot(TablePoint(1.9, 0.0)))) }
+        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 9.5), Landing.Net))
         val aim = AimModel(netAbove).aim(TablePoint(1.9, 0.0), topspin, 8)
         assertEquals(t500 - 10, aim.tiltDeg, 0.5)
         assertTrue(AimWarning.NET in aim.warnings)
         // The same net ball with other wheels: no warning
-        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, t500 - 9.5, Landing.Net))
+        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, tilt8(t500 - 9.5), Landing.Net))
         assertFalse(AimWarning.NET in AimModel(otherWheels).aim(TablePoint(1.9, 0.0), topspin, 8).warnings)
     }
 
@@ -189,8 +226,8 @@ class AimModelTest {
     fun noisyMarksCantTurnTheLineBackwards() {
         // Two marks that say "more tilt, shorter": the slope stays positive
         var calibration = Calibration()
-        calibration = calibration.plus(TestBall(topspin.wheels, 0.0, t500 - 5, Landing.Spot(TablePoint(2.6, 0.0))))
-        calibration = calibration.plus(TestBall(topspin.wheels, 0.0, t500 + 5, Landing.Spot(TablePoint(1.9, 0.0))))
+        calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 5), Landing.Spot(TablePoint(2.6, 0.0))))
+        calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 + 5), Landing.Spot(TablePoint(1.9, 0.0))))
         val fit = AimModel(calibration).depthFit(topspin, 2.4, 8)
         assertTrue(fit.metresPerDegree > 0)
         val model = AimModel(calibration)
@@ -200,8 +237,8 @@ class AimModelTest {
     @Test
     fun noticesWhenLeftAndRightAreSwapped() {
         var calibration = Calibration()
-        calibration = calibration.plus(TestBall(topspin.wheels, -10.0, t500, Landing.Spot(TablePoint(2.5, 0.45))))
-        calibration = calibration.plus(TestBall(topspin.wheels, 10.0, t500, Landing.Spot(TablePoint(2.5, -0.45))))
+        calibration = calibration.plus(TestBall(topspin.wheels, -10.0, tilt8(t500), Landing.Spot(TablePoint(2.5, 0.45))))
+        calibration = calibration.plus(TestBall(topspin.wheels, 10.0, tilt8(t500), Landing.Spot(TablePoint(2.5, -0.45))))
         val fit = AimModel(calibration).panFit()
         assertTrue(fit.mirrored)
         assertEquals(1.0, fit.scale, 0.0)

@@ -54,7 +54,12 @@ Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that
 - A fast ball can't come down steeply. Lowering the tilt sends it into the net before it lands much shorter than mid-table, so tilt alone reaches roughly 1.8 to 2.5 m from the robot's end line, depending on the gun's height. For short balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it learns its own heights from its own test balls. The app warns about targets shorter than 2 m until a test ball has landed there.
 - These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
 - Each mark corrects the height for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
-- **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all. **Robot behind its end line** is where the ball leaves the robot: 10 cm unless you change it.
+- **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all.
+- **The robot**, in the same card, says how the gun moves. Angles count from straight down (0°) to level (90°):
+  - **Gun level at:** the tilt that makes the gun level, `t500` on pongbot.
+  - **Gun at rest:** the gun's angle at power-on, which is home. Until you set it, it comes from the gear ratio (64/21 gives 53°: 500 steps turn the gun about 37°). If you measure it, for example with a phone's level app, set it here: from 37.5° the same 500 steps would be 52.5°, about 9.5 steps per degree instead of 13.5.
+  - **Behind its end line:** where the ball leaves the robot, 10 cm unless you change it.
+  - Test balls are kept in steps, so changing these keeps them. Only the starting guess for heights without test balls changes.
 
 #### Zones
 
@@ -70,12 +75,12 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
 - **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
-- **Height:** the tilt (`t`), in steps from home. **Level** goes back to home.
+- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t500`).
 - **Shots:** **Topspin** (`B750 b0 t500`) and **Backspin** (`B500 b600 t450`) are the tested settings. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 
 ### Aim
 
-- **Pan** (`p<steps>`) and **tilt** (`t<steps>`), in steps you choose (10 to 400), with the angle from home. **To home** goes back to home. Moving pan during a drill ends the drill.
+- **Pan** (`p<steps>`) and **tilt** (`t<steps>`), in steps you choose (10 to 400). Pan shows its angle from home, tilt the gun's angle against level. **To home** goes back to home. Moving pan during a drill ends the drill.
 - **Make this position home** (`h`).
 - **Feed here** (`x<ms>`, `x0`): balls at the current position with a fixed pause after each one.
 

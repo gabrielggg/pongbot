@@ -68,7 +68,7 @@ import com.pongbot.controller.ui.components.SectionCard
 import com.pongbot.controller.ui.components.SectionLabel
 import com.pongbot.controller.ui.components.SpinView
 import com.pongbot.controller.ui.components.StatusDot
-import com.pongbot.controller.ui.components.formatDegrees
+import com.pongbot.controller.ui.components.formatLevel
 import com.pongbot.controller.ui.components.formatPercent
 import com.pongbot.controller.ui.components.formatSteps
 import com.pongbot.controller.ui.components.pongChipColors
@@ -258,7 +258,7 @@ private fun HeightCard(state: UiState, actions: PongbotActions) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(formatSteps(robot.tiltSteps) + " steps", style = MaterialTheme.typography.headlineSmall)
-                Text("${formatDegrees(robot.tiltDegrees)} from home", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                Text(formatLevel(state.tiltAboveLevel), style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
             }
             JogButton(Icons.Default.KeyboardArrowDown, "Tilt down") { actions.jogTilt(-1) }
             Spacer(Modifier.width(10.dp))
@@ -276,7 +276,8 @@ private fun HeightCard(state: UiState, actions: PongbotActions) {
                 )
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = actions::tiltToHome, enabled = robot.tiltSteps != 0L) { Text("Level") }
+            val level = (state.calibration.tilt.levelSteps * robot.stepMode / 8.0).toLong()
+            TextButton(onClick = actions::tiltToLevel, enabled = robot.tiltSteps != level) { Text("Level") }
         }
     }
 }

@@ -48,6 +48,7 @@ import com.pongbot.controller.ui.components.InfoRow
 import com.pongbot.controller.ui.components.SectionCard
 import com.pongbot.controller.ui.components.StatusDot
 import com.pongbot.controller.ui.components.formatDegrees
+import com.pongbot.controller.ui.components.levelWord
 import com.pongbot.controller.ui.components.formatSeconds
 import com.pongbot.controller.ui.components.formatSteps
 import com.pongbot.controller.ui.components.pongChipColors
@@ -76,7 +77,8 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
             subtitle = "Left and right. The drill's sides are ±${Geometry.SIDE_STEPS} steps.",
             icon = PongIcons.Aim,
             steps = state.robot.panSteps,
-            degrees = state.robot.panDegrees,
+            headline = formatDegrees(state.robot.panDegrees),
+            detail = "${formatSteps(state.robot.panSteps)} steps from home",
             decreaseIcon = PongIcons.ChevronLeft,
             increaseIcon = PongIcons.ChevronRight,
             decreaseLabel = "Pan left",
@@ -90,17 +92,18 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
         )
         AxisCard(
             title = "Tilt",
-            subtitle = "Up and down: sets how high the ball flies.",
+            subtitle = "Up and down: sets how high the ball flies. 0° is level, at t${state.calibration.tilt.levelSteps}.",
             icon = PongIcons.Aim,
             steps = state.robot.tiltSteps,
-            degrees = state.robot.tiltDegrees,
+            headline = formatDegrees(state.tiltAboveLevel),
+            detail = "${formatSteps(state.robot.tiltSteps)} steps from home · ${levelWord(state.tiltAboveLevel)}",
             decreaseIcon = Icons.Default.KeyboardArrowDown,
             increaseIcon = Icons.Default.KeyboardArrowUp,
             decreaseLabel = "Tilt down",
             increaseLabel = "Tilt up",
             jog = state.tiltJog,
             jogChoices = TILT_JOG_STEPS,
-            stepNote = String.format(Locale.US, "1 step ≈ %.3f°", 1 / Geometry.tiltStepsPerDegree(state.robot.stepMode)),
+            stepNote = String.format(Locale.US, "1 step ≈ %.3f°", 1 / state.tiltStepsPerDegree),
             onJog = actions::jogTilt,
             onJogSize = actions::setTiltJog,
             onHome = actions::tiltToHome,
@@ -138,7 +141,8 @@ private fun AxisCard(
     subtitle: String,
     icon: ImageVector,
     steps: Long,
-    degrees: Double,
+    headline: String,
+    detail: String,
     decreaseIcon: ImageVector,
     increaseIcon: ImageVector,
     decreaseLabel: String,
@@ -154,8 +158,8 @@ private fun AxisCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             JogButton(decreaseIcon, decreaseLabel, size = 64) { onJog(-1) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(formatDegrees(degrees), style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
-                Text("${formatSteps(steps)} steps", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                Text(headline, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted, textAlign = TextAlign.Center)
             }
             JogButton(increaseIcon, increaseLabel, size = 64) { onJog(1) }
         }

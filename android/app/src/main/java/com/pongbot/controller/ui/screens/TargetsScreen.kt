@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +57,7 @@ import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetPreset
+import com.pongbot.controller.model.TiltGeometry
 import com.pongbot.controller.model.Wheels
 import com.pongbot.controller.robot.Geometry
 import com.pongbot.controller.ui.PongbotActions
@@ -69,6 +71,7 @@ import com.pongbot.controller.ui.components.SectionLabel
 import com.pongbot.controller.ui.components.StatusDot
 import com.pongbot.controller.ui.components.TargetTable
 import com.pongbot.controller.ui.components.formatDegrees
+import com.pongbot.controller.ui.components.formatLevel
 import com.pongbot.controller.ui.components.formatSeconds
 import com.pongbot.controller.ui.components.formatSteps
 import com.pongbot.controller.ui.components.pongChipColors
@@ -231,7 +234,7 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row {
                     AimValue("Pan", "${formatSteps(aim.panSteps.toLong())} steps", formatDegrees(aim.panDeg), Modifier.weight(1f))
-                    AimValue("Tilt", "${formatSteps(aim.tiltSteps.toLong())} steps", formatDegrees(aim.tiltDeg), Modifier.weight(1f))
+                    AimValue("Tilt", "${formatSteps(aim.tiltSteps.toLong())} steps", formatLevel(aim.aboveLevelDeg), Modifier.weight(1f))
                 }
                 Text(
                     if (aim.depthTests == 0) {
@@ -390,21 +393,59 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
                 color = Pong.Amber,
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
+        SectionLabel("The robot")
+        Spacer(Modifier.height(6.dp))
+        val tilt = calibration.tilt
         Surface(shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Robot behind its end line", style = MaterialTheme.typography.titleSmall)
-                    Text("Where the ball leaves the robot", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                MeasureRow("Gun level at", "Tilt steps from home that make the gun level") {
+                    CountStepper(
+                        value = tilt.levelSteps / LEVEL_STEP,
+                        onChange = { actions.setLevelTilt(it * LEVEL_STEP) },
+                        range = 1..(3000 / LEVEL_STEP),
+                        label = { "t${it * LEVEL_STEP}" },
+                    )
                 }
-                CountStepper(
-                    value = (calibration.behindEndLine * 100).roundToInt() / BEHIND_STEP_CM,
-                    onChange = { actions.setBehindEndLine(it * BEHIND_STEP_CM / 100.0) },
-                    range = 0..(150 / BEHIND_STEP_CM),
-                    label = { "${it * BEHIND_STEP_CM} cm" },
-                )
+                HorizontalDivider(color = Pong.CardHighest)
+                MeasureRow(
+                    "Gun at rest",
+                    if (tilt.restAngle == null) "At power-on. 0° is straight down, 90° level. From the gear ratio" else "At power-on. 0° is straight down, 90° level. Measured",
+                ) {
+                    CountStepper(
+                        value = tilt.restAngleShown.roundToInt(),
+                        onChange = { actions.setRestAngle(it.toDouble()) },
+                        range = 0..TiltGeometry.MAX_REST_ANGLE.toInt(),
+                        label = { "$it°" },
+                    )
+                }
+                if (tilt.restAngle != null) {
+                    TextButton(onClick = { actions.setRestAngle(null) }, modifier = Modifier.align(Alignment.End)) {
+                        Text("Use the gear ratio")
+                    }
+                }
+                HorizontalDivider(color = Pong.CardHighest)
+                MeasureRow("Behind its end line", "Where the ball leaves the robot") {
+                    CountStepper(
+                        value = (calibration.behindEndLine * 100).roundToInt() / BEHIND_STEP_CM,
+                        onChange = { actions.setBehindEndLine(it * BEHIND_STEP_CM / 100.0) },
+                        range = 0..(150 / BEHIND_STEP_CM),
+                        label = { "${it * BEHIND_STEP_CM} cm" },
+                    )
+                }
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            String.format(
+                Locale.US,
+                "So one tilt step is about %.2f° and t%d is level. Test balls are kept in steps, so changing these doesn't lose them.",
+                1 / tilt.stepsPerDegree8,
+                tilt.levelSteps,
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = Pong.TextMuted,
+        )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = actions::undoLastTest, enabled = calibration.tests.isNotEmpty(), modifier = Modifier.weight(1f)) {
@@ -430,6 +471,17 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
             },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun MeasureRow(title: String, detail: String, control: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+        }
+        control()
     }
 }
 
@@ -518,3 +570,4 @@ private fun TargetPresetsCard(state: UiState, actions: PongbotActions) {
 private const val MAX_LANDINGS_SHOWN = 8
 private const val SAME_SPOT_M = 0.08
 private const val BEHIND_STEP_CM = 5
+private const val LEVEL_STEP = 10

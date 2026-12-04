@@ -184,6 +184,17 @@ fun formatSeconds(seconds: Double): String =
 
 fun formatMs(ms: Number): String = String.format(Locale.US, "%.2f s", ms.toDouble() / 1000.0)
 
+/** "level", "above level" or "below level" for the gun's angle against level. */
+fun levelWord(degreesAboveLevel: Double): String = when {
+    abs(degreesAboveLevel) < 0.05 -> "level"
+    degreesAboveLevel > 0 -> "above level"
+    else -> "below level"
+}
+
+/** "Level", "3.2° above level", "1.5° below level". */
+fun formatLevel(degreesAboveLevel: Double): String =
+    if (abs(degreesAboveLevel) < 0.05) "Level" else String.format(Locale.US, "%.1f° %s", abs(degreesAboveLevel), levelWord(degreesAboveLevel))
+
 fun formatDegrees(degrees: Double): String {
     val value = if (abs(degrees) < 0.05) 0.0 else degrees
     return String.format(Locale.US, if (value == 0.0) "%.1f°" else "%+.1f°", value)
