@@ -64,6 +64,27 @@ object PongIcons {
         )
     }
     val Home: ImageVector by lazy { icon("Home", "M10,20v-6h4v6h5v-8h3L12,3 2,12h3v8z") }
+    val Target: ImageVector by lazy {
+        icon(
+            "Target",
+            "M12,2C6.49,2 2,6.49 2,12s4.49,10 10,10 10,-4.49 10,-10S17.51,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 " +
+                "-3.59,8 -8,8zM15,12c0,1.66 -1.34,3 -3,3s-3,-1.34 -3,-3 1.34,-3 3,-3 3,1.34 3,3z",
+        )
+    }
+    val Undo: ImageVector by lazy {
+        icon(
+            "Undo",
+            "M12.5,8c-2.65,0 -5.05,0.99 -6.9,2.6L2,7v9h9l-3.62,-3.62c1.39,-1.16 3.16,-1.88 5.12,-1.88 3.54,0 6.55,2.31 7.6,5.5" +
+                "l2.37,-0.78C21.08,11.03 17.15,8 12.5,8z",
+        )
+    }
+    val Grid: ImageVector by lazy {
+        icon(
+            "Grid",
+            "M20,2H4c-1.1,0 -2,0.9 -2,2v16c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V4c0,-1.1 -0.9,-2 -2,-2zM8,20H4v-4h4v4zM8,14H4v-4h4v4z" +
+                "M8,8H4V4h4v4zM14,20h-4v-4h4v4zM14,14h-4v-4h4v4zM14,8h-4V4h4v4zM20,20h-4v-4h4v4zM20,14h-4v-4h4v4zM20,8h-4V4h4v4z",
+        )
+    }
 
     private fun icon(name: String, path: String, evenOdd: Boolean = false): ImageVector =
         ImageVector.Builder(

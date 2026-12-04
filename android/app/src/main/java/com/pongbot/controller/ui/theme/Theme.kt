@@ -31,6 +31,7 @@ object Pong {
     val TableLine = Color(0xFFF2F6FF)
     val Topspin = Color(0xFFFF8A1F)
     val Backspin = Color(0xFF5B9BFF)
+    val NoSpin = Color(0xFFC3CCE0)
 }
 
 private val PongColors = darkColorScheme(

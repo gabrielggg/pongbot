@@ -1,0 +1,520 @@
+package com.pongbot.controller.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.pongbot.controller.model.AimModel
+import com.pongbot.controller.model.Landing
+import com.pongbot.controller.model.SpinInfo
+import com.pongbot.controller.model.SpinKind
+import com.pongbot.controller.model.Table
+import com.pongbot.controller.model.Target
+import com.pongbot.controller.model.TargetPreset
+import com.pongbot.controller.model.Wheels
+import com.pongbot.controller.robot.Geometry
+import com.pongbot.controller.ui.PongbotActions
+import com.pongbot.controller.ui.TestPhase
+import com.pongbot.controller.ui.UiState
+import com.pongbot.controller.ui.components.CountStepper
+import com.pongbot.controller.ui.components.InfoRow
+import com.pongbot.controller.ui.components.MiniTargets
+import com.pongbot.controller.ui.components.SectionCard
+import com.pongbot.controller.ui.components.SectionLabel
+import com.pongbot.controller.ui.components.StatusDot
+import com.pongbot.controller.ui.components.TargetTable
+import com.pongbot.controller.ui.components.formatDegrees
+import com.pongbot.controller.ui.components.formatSeconds
+import com.pongbot.controller.ui.components.formatSteps
+import com.pongbot.controller.ui.components.pongChipColors
+import com.pongbot.controller.ui.components.spinColor
+import com.pongbot.controller.ui.theme.Pong
+import com.pongbot.controller.ui.theme.PongIcons
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+/** Targets anywhere on the player's half, each with its own spin and balls: a shot program. */
+@Composable
+fun TargetsContent(state: UiState, actions: PongbotActions) {
+    TargetTableCard(state, actions)
+    state.selected?.let { TargetEditorCard(state, it, actions) }
+    SequenceCard(state, actions)
+    RhythmCard(
+        seconds = state.targets.secondsPerBall,
+        turningMs = state.robot.run.turningMs?.toDouble() ?: Geometry.turningMs(state.robot.turretSpeed),
+        onChange = actions::setTargetSecondsPerBall,
+    )
+    AimCard(state, actions)
+    TargetPresetsCard(state, actions)
+}
+
+@Composable
+private fun TargetTableCard(state: UiState, actions: PongbotActions) {
+    val test = state.test
+    val marking = test?.phase == TestPhase.MARKING
+    SectionCard(
+        title = if (marking) "Where did it land?" else "Where the balls go",
+        subtitle = when {
+            marking -> "Tap the spot where the test ball first hit the table"
+            test != null -> "Firing a test ball"
+            else -> "Tap to add a target, drag to move it"
+        },
+        icon = PongIcons.Target,
+        action = {
+            if (!marking) {
+                FilterChip(
+                    selected = state.snapToGrid,
+                    onClick = { actions.setSnapToGrid(!state.snapToGrid) },
+                    label = { Text("Grid") },
+                    leadingIcon = { Icon(PongIcons.Grid, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    colors = pongChipColors(),
+                )
+            }
+        },
+    ) {
+        // Test balls fired at the picked target, to show how close they came
+        val picked = state.selected
+        val landings = if (picked == null) {
+            emptyList()
+        } else {
+            state.calibration.testsWith(picked.spin.wheels)
+                .filter { t -> t.aimedAt?.let { hypot(it.depth - picked.point.depth, it.lateral - picked.point.lateral) < SAME_SPOT_M } == true }
+                .takeLast(MAX_LANDINGS_SHOWN)
+        }
+        TargetTable(
+            program = state.targets,
+            selectedId = state.selectedTarget,
+            showGrid = state.snapToGrid,
+            run = state.robot.run,
+            test = test,
+            landings = landings,
+            onAdd = actions::addTarget,
+            onSelect = actions::selectTarget,
+            onMove = actions::moveTarget,
+            onMark = actions::markLanding,
+            modifier = Modifier.fillMaxWidth().aspectRatio(0.8f),
+        )
+        Spacer(Modifier.height(10.dp))
+        if (marking) {
+            val padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = actions::markNet, contentPadding = padding, modifier = Modifier.weight(1f)) {
+                    Text("In the net", maxLines = 1)
+                }
+                OutlinedButton(onClick = actions::markLong, contentPadding = padding, modifier = Modifier.weight(1f)) {
+                    Text("Went long", maxLines = 1)
+                }
+                TextButton(onClick = actions::cancelTest, contentPadding = padding) { Text("Skip") }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Legend()
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = actions::clearTargets, enabled = state.targets.targets.isNotEmpty() && test == null) { Text("Clear") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Legend() {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        listOf(SpinKind.TOPSPIN, SpinKind.BACKSPIN, SpinKind.NONE).forEach { kind ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(spinColor(kind), size = 9.dp)
+                Spacer(Modifier.width(5.dp))
+                Text(kind.label, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotActions) {
+    val index = state.targets.targets.indexOf(target)
+    val aim = state.aimModel.aim(target.point, target.spin, state.robot.stepMode)
+    val busy = state.test != null || state.upload != null
+    SectionCard(
+        title = "Target ${index + 1} · ${Table.name(target.point)}",
+        subtitle = Table.describe(target.point),
+        action = {
+            IconButton(onClick = { actions.selectTarget(null) }) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        },
+    ) {
+        SectionLabel("Spin")
+        Spacer(Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val known = state.shotPresets.any { it.name == target.spin.name && it.top == target.spin.top && it.bottom == target.spin.bottom }
+            if (!known) {
+                item { SpinChip(target.spin.name, target.spin.kind, selected = true, onClick = {}) }
+            }
+            items(state.shotPresets, key = { it.name }) { preset ->
+                SpinChip(
+                    preset.name,
+                    preset.spin.kind,
+                    selected = preset.name == target.spin.name && preset.top == target.spin.top && preset.bottom == target.spin.bottom,
+                    onClick = { actions.setTargetSpin(target.id, preset) },
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SectionLabel("Balls in a row")
+                Spacer(Modifier.height(4.dp))
+                CountStepper(value = target.balls, onChange = { actions.setTargetBalls(target.id, it) }, range = 1..Target.MAX_BALLS)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                SectionLabel("Order")
+                Row {
+                    IconButton(onClick = { actions.reorderTarget(target.id, -1) }, enabled = index > 0) {
+                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Earlier")
+                    }
+                    IconButton(onClick = { actions.reorderTarget(target.id, 1) }, enabled = index < state.targets.targets.size - 1) {
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Later")
+                    }
+                    IconButton(onClick = { actions.deleteTarget(target.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete target", tint = Pong.Red)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Surface(shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
+            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row {
+                    AimValue("Pan", "${formatSteps(aim.panSteps.toLong())} steps", formatDegrees(aim.panDeg), Modifier.weight(1f))
+                    AimValue("Tilt", "${formatSteps(aim.tiltSteps.toLong())} steps", formatDegrees(aim.tiltDeg), Modifier.weight(1f))
+                }
+                Text(
+                    if (aim.depthTests == 0) {
+                        "Height worked out from the tested shots. A test ball shows how close it is."
+                    } else {
+                        "Height learned from ${aim.depthTests} test ${if (aim.depthTests == 1) "ball" else "balls"} with these wheels."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Pong.TextMuted,
+                )
+                aim.warnings.forEach { InfoRow(it.message, icon = Icons.Default.Warning, color = Pong.Amber) }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        FilledTonalButton(onClick = { actions.testTarget(target.id) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Icon(PongIcons.Target, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Fire a test ball here")
+        }
+    }
+}
+
+@Composable
+private fun SpinChip(name: String, kind: SpinKind, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(name) },
+        leadingIcon = { StatusDot(spinColor(kind), size = 9.dp) },
+        colors = pongChipColors(),
+    )
+}
+
+@Composable
+private fun AimValue(label: String, value: String, detail: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        SectionLabel(label)
+        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+    }
+}
+
+@Composable
+private fun SequenceCard(state: UiState, actions: PongbotActions) {
+    val program = state.targets
+    val running = state.robot.run.takeIf { it.isShotProgram && state.test == null }
+    SectionCard(title = "Order", subtitle = "Fired from the top, then again from the first", icon = PongIcons.Table) {
+        if (program.targets.isEmpty()) {
+            InfoRow("No targets yet. Tap the table to add one, or load a program below.")
+            return@SectionCard
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            program.targets.forEachIndexed { index, target ->
+                SequenceRow(
+                    number = index + 1,
+                    target = target,
+                    selected = target.id == state.selectedTarget,
+                    firing = running?.shot == index + 1,
+                    onClick = { actions.selectTarget(if (target.id == state.selectedTarget) null else target.id) },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "${program.ballsPerRound} balls a round · about ${formatSeconds(program.ballsPerRound * program.secondsPerBall)}",
+            style = MaterialTheme.typography.labelLarge,
+        )
+        if (program.spinChanges > 0) {
+            Spacer(Modifier.height(4.dp))
+            InfoRow(
+                "The spin changes ${program.spinChanges} ${if (program.spinChanges == 1) "time" else "times"} a round. " +
+                    "Each change waits about 1 s for the wheels.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun SequenceRow(number: Int, target: Target, selected: Boolean, firing: Boolean, onClick: () -> Unit) {
+    val color = spinColor(target.spin.kind)
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) Pong.Orange.copy(alpha = 0.14f) else Pong.CardHigh,
+        border = when {
+            firing -> BorderStroke(1.5.dp, Pong.Green)
+            selected -> BorderStroke(1.5.dp, Pong.Orange)
+            else -> null
+        },
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                Text(
+                    "$number",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (target.spin.kind == SpinKind.NONE) Color(0xFF14203A) else Color.White,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(Table.name(target.point), style = MaterialTheme.typography.titleSmall)
+                Text(target.spin.name, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (firing) {
+                StatusDot(Pong.Green, pulsing = true, size = 8.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text("×${target.balls}", style = MaterialTheme.typography.titleMedium, color = Pong.OrangeSoft)
+        }
+    }
+}
+
+@Composable
+private fun AimCard(state: UiState, actions: PongbotActions) {
+    val calibration = state.calibration
+    val pan = AimModel(calibration).panFit()
+    var confirmReset by remember { mutableStateOf(false) }
+    val landed = calibration.tests.count { it.landing is Landing.Spot }
+    SectionCard(title = "Aim", subtitle = "Gets better with every test ball", icon = PongIcons.Aim) {
+        Text(
+            "The robot starts from your tested shots: Topspin (B750 b0) at t500 and Backspin (B500 b600) at t450 land near the end " +
+                "line. Pick a target, fire a test ball and tap where it landed. Each mark corrects the height for that spin, and " +
+                "left and right for all spins.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Pong.TextMuted,
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AimStat("Test balls", "${calibration.tests.size}", if (landed == calibration.tests.size) "all marked on the table" else "$landed on the table", Modifier.weight(1f))
+            AimStat(
+                "Left / right",
+                if (pan.tests == 0) "Not yet" else formatDegrees(pan.offsetDeg),
+                when {
+                    pan.tests == 0 -> "no marks yet"
+                    abs(pan.scale - 1) < 0.03 -> "added to every aim"
+                    else -> String.format(Locale.US, "added, and turns ×%.2f", pan.scale)
+                },
+                Modifier.weight(1f),
+            )
+        }
+        val bySpin = calibration.tests.groupBy { it.wheels }
+        if (bySpin.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                bySpin.entries.joinToString(" · ") { (wheels, tests) -> "${spinName(state, wheels)} ${tests.size}" },
+                style = MaterialTheme.typography.bodySmall,
+                color = Pong.Text,
+            )
+        }
+        if (pan.mirrored) {
+            Spacer(Modifier.height(10.dp))
+            InfoRow(
+                "Left and right look swapped. Turn on \"Reverse pan\" in the Robot tab, then undo these test balls.",
+                icon = Icons.Default.Warning,
+                color = Pong.Amber,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Surface(shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Robot behind its end line", style = MaterialTheme.typography.titleSmall)
+                    Text("Where the ball leaves the robot", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                }
+                CountStepper(
+                    value = (calibration.behindEndLine * 100).roundToInt() / BEHIND_STEP_CM,
+                    onChange = { actions.setBehindEndLine(it * BEHIND_STEP_CM / 100.0) },
+                    range = 0..(150 / BEHIND_STEP_CM),
+                    label = { "${it * BEHIND_STEP_CM} cm" },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = actions::undoLastTest, enabled = calibration.tests.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                Icon(PongIcons.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Undo last")
+            }
+            OutlinedButton(onClick = { confirmReset = true }, enabled = calibration.tests.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                Text("Start over")
+            }
+        }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Forget all test balls?") },
+            text = { Text("The aim goes back to what the tested shots alone say.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    actions.resetCalibration()
+                    confirmReset = false
+                }) { Text("Forget them") }
+            },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun AimStat(label: String, value: String, detail: String, modifier: Modifier = Modifier) {
+    Surface(modifier, shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
+        Column(Modifier.padding(12.dp)) {
+            SectionLabel(label)
+            Text(value, style = MaterialTheme.typography.titleLarge)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+        }
+    }
+}
+
+private fun spinName(state: UiState, wheels: Wheels): String =
+    state.shotPresets.firstOrNull { it.top == wheels.top && it.bottom == wheels.bottom }?.name
+        ?: "${SpinInfo.of(wheels.top, wheels.bottom).kind.label} ${wheels.top}/${wheels.bottom}"
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TargetPresetsCard(state: UiState, actions: PongbotActions) {
+    var saving by rememberSaveable { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<TargetPreset?>(null) }
+    SectionCard(
+        title = "Programs",
+        subtitle = "Tap to load. Long-press one of yours to delete it.",
+        icon = PongIcons.Save,
+        action = { TextButton(onClick = { saving = true }, enabled = state.targets.targets.isNotEmpty()) { Text("Save") } },
+    ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(state.targetPresets, key = { (if (it.builtIn) "b:" else "u:") + it.name }) { preset ->
+                val selected = preset.program.targets == state.targets.targets
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (selected) Pong.Orange.copy(alpha = 0.18f) else Pong.CardHigh,
+                    border = if (selected) BorderStroke(1.5.dp, Pong.Orange) else null,
+                    modifier = Modifier
+                        .width(132.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .combinedClickable(
+                            onClick = { actions.loadTargetPreset(preset) },
+                            onLongClick = { if (!preset.builtIn) deleting = preset },
+                        ),
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        MiniTargets(preset.program, Modifier.fillMaxWidth().aspectRatio(1.1f))
+                        Spacer(Modifier.height(8.dp))
+                        Text(preset.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${preset.program.targets.size} targets · ${formatSeconds(preset.program.secondsPerBall)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Pong.TextMuted,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+    }
+    if (saving) {
+        NameDialog(
+            title = "Save this program",
+            initial = "${state.targets.targets.size} targets every ${formatSeconds(state.targets.secondsPerBall)}",
+            onDismiss = { saving = false },
+            onSave = {
+                actions.saveTargetPreset(it)
+                saving = false
+            },
+        )
+    }
+    deleting?.let { preset ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete \"${preset.name}\"?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    actions.deleteTargetPreset(preset)
+                    deleting = null
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private const val MAX_LANDINGS_SHOWN = 8
+private const val SAME_SPOT_M = 0.08
+private const val BEHIND_STEP_CM = 5

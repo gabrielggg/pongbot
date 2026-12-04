@@ -4,6 +4,8 @@ import com.pongbot.controller.robot.FeedingMode
 import com.pongbot.controller.robot.ProgramSpec
 import com.pongbot.controller.robot.RobotEvent
 import com.pongbot.controller.robot.RobotStatus
+import com.pongbot.controller.robot.ShotCommand
+import com.pongbot.controller.robot.ShotProgramInfo
 import com.pongbot.controller.robot.Side
 import com.pongbot.controller.robot.Wheel
 import org.junit.Assert.assertEquals
@@ -33,6 +35,48 @@ class RobotReducerTest {
         assertEquals(1610, run.stopMs)
         assertEquals(391, run.turningMs)
         assertEquals(-400L, state.panSteps)
+    }
+
+    @Test
+    fun followsAShotProgram() {
+        val first = ShotCommand(-400, 500, 750, 0, 2)
+        val second = ShotCommand(300, 420, 500, 600, 1)
+        val loaded = RobotState().after(
+            RobotEvent.ShotProgramCleared,
+            RobotEvent.ShotAdded(1, first),
+            RobotEvent.ShotAdded(2, second),
+            RobotEvent.ShotProgramStarted(ShotProgramInfo(2, 3, 2.0)),
+        )
+        assertEquals(listOf(first, second), loaded.shots)
+        assertTrue(loaded.run.isShotProgram)
+        assertEquals(1, loaded.run.shot)
+        assertEquals(-400L, loaded.panSteps)
+        assertEquals(500L, loaded.tiltSteps)
+        assertEquals(750, loaded.topWheel)
+
+        val atSecond = loaded.after(
+            RobotEvent.ShotBall(1, 1, 2, 1609),
+            RobotEvent.ShotBall(1, 2, 2, 1609),
+            RobotEvent.ShotBall(2, 1, 1, 1609),
+        )
+        assertEquals(2, atSecond.run.shot)
+        assertEquals(3, atSecond.run.balls)
+        assertEquals(300L, atSecond.panSteps)
+        assertEquals(420L, atSecond.tiltSteps)
+        assertEquals(600, atSecond.bottomWheel)
+
+        // 'g' again with the same program only changes the rate
+        val faster = atSecond.after(RobotEvent.ShotProgramStarted(ShotProgramInfo(2, 3, 1.5)))
+        assertEquals(2, faster.run.shot)
+        assertEquals(1.5, faster.run.shotProgram!!.secondsPerBall, 0.0)
+
+        val stopped = faster.after(RobotEvent.ProgramStopped)
+        assertFalse(stopped.run.isRunning)
+        assertEquals(2, stopped.shots.size)
+        // A ball program replaces the robot's shot list
+        assertTrue(stopped.after(RobotEvent.ProgramStarted(ProgramSpec(1, 1, 1, 2.0))).shots.isEmpty())
+        // Clearing stops a running program
+        assertFalse(faster.after(RobotEvent.ShotProgramCleared).run.isRunning)
     }
 
     @Test

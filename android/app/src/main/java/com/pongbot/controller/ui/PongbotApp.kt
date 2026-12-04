@@ -77,7 +77,7 @@ import com.pongbot.controller.ui.theme.Pong
 import com.pongbot.controller.ui.theme.PongIcons
 
 enum class Tab(val label: String, val subtitle: String) {
-    DRILL("Drill", "Ball program"),
+    DRILL("Drill", "What the robot plays"),
     SPIN("Spin", "Wheels and shot height"),
     AIM("Aim", "Pan, tilt and feeding"),
     ROBOT("Robot", "Settings and status"),
@@ -170,7 +170,8 @@ fun PongbotScreen(
                 title = {
                     Column {
                         Text("Pongbot", style = MaterialTheme.typography.titleLarge)
-                        Text(tab.subtitle, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                        val subtitle = if (tab == Tab.DRILL) state.drillMode.subtitle else tab.subtitle
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
                     }
                 },
                 actions = {

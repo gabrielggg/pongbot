@@ -2,6 +2,8 @@ package com.pongbot.controller.ui
 
 import com.pongbot.controller.model.DrillPreset
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.TablePoint
+import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.robot.Axis
 import com.pongbot.controller.robot.PairedDevice
 import com.pongbot.controller.robot.Side
@@ -15,7 +17,36 @@ interface PongbotActions {
     fun connectDemo() {}
     fun disconnect() {}
 
-    // Drill
+    // Drill: targets anywhere on the table (shot program)
+    fun setDrillMode(mode: DrillMode) {}
+    fun addTarget(point: TablePoint) {}
+    fun selectTarget(id: Long?) {}
+    fun moveTarget(id: Long, point: TablePoint, finished: Boolean) {}
+    fun setTargetSpin(id: Long, spin: ShotPreset) {}
+    fun setTargetBalls(id: Long, balls: Int) {}
+    fun reorderTarget(id: Long, delta: Int) {}
+    fun deleteTarget(id: Long) {}
+    fun clearTargets() {}
+    fun setSnapToGrid(enabled: Boolean) {}
+    fun setTargetSecondsPerBall(seconds: Double) {}
+    fun startTargets() {}
+    fun stopProgram() {}
+    fun applyTargetChanges() {}
+    fun loadTargetPreset(preset: TargetPreset) {}
+    fun saveTargetPreset(name: String) {}
+    fun deleteTargetPreset(preset: TargetPreset) {}
+
+    // Test balls and aim calibration
+    fun testTarget(id: Long) {}
+    fun markLanding(point: TablePoint) {}
+    fun markNet() {}
+    fun markLong() {}
+    fun cancelTest() {}
+    fun undoLastTest() {}
+    fun resetCalibration() {}
+    fun setBehindEndLine(metres: Double) {}
+
+    // Drill: three zones (ball program)
     fun setCount(side: Side, count: Int) {}
     fun cycleCount(side: Side) {}
     fun setSecondsPerBall(seconds: Double) {}

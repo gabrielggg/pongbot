@@ -25,7 +25,7 @@ You control it with short text commands over serial at 9600 baud, through USB or
 
 ## Android app
 
-The [`android`](android) folder has an app that controls the robot over Bluetooth. You set the balls for each side on a picture of the table, choose the rhythm and the spin, aim the robot and change its settings. A demo mode lets you try it without the robot. See [android/README.md](android/README.md) to install and use it.
+The [`android`](android) folder has an app that controls the robot over Bluetooth. You tap targets anywhere on a picture of the table, each with topspin, backspin or no spin, and the app sends them as a shot program. It works out pan and tilt for each spot from your tested shots, and corrects them from test balls you mark on the table. It also runs the left, center and right ball programs, sets the spin, aims the robot and changes its settings. A demo mode lets you try it without the robot. See [android/README.md](android/README.md) to install and use it.
 
 ## Hardware
 

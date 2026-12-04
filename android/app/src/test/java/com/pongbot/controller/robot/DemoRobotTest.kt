@@ -35,6 +35,83 @@ class DemoRobotTest {
     }
 
     @Test
+    fun shotProgramFiresEachShotWithItsOwnAimAndWheels() = runTest {
+        val robot = DemoRobotLink(backgroundScope, turretCapacity = 8)
+        val lines = mutableListOf<String>()
+        backgroundScope.launch { robot.lines.collect { lines += it } }
+
+        robot.send("g2")
+        robot.send("n")
+        robot.send("a-400,500,750,0,2")
+        robot.send("a0,450,500,600,1")
+        robot.send("a1,2")
+        robot.send("a400,300,600,-300,3")
+        runCurrent()
+        assertEquals(
+            listOf(
+                "Invalid shot program: add shots with 'a' first.",
+                "Shot program cleared.",
+                "Shot 1: pan -400, tilt 500, top 750, bottom 0, 2 balls",
+                "Shot 2: pan 0, tilt 450, top 500, bottom 600, 1 ball",
+                "Invalid shot.",
+                "Shot 3: pan 400, tilt 300, top 600, bottom -300, 3 balls",
+            ),
+            lines.toList(),
+        )
+        lines.clear()
+
+        robot.send("g2")
+        robot.send("a0,0,0,0,1")
+        runCurrent()
+        assertEquals("Shot program: 3 shots, 6 balls per round, 2.00 s per ball.", lines[0])
+        assertEquals("Turret per ball: about 391 ms turning, 1609 ms stopped.", lines[1])
+        assertEquals("Invalid shot: stop the program first.", lines[2])
+
+        advanceTimeBy(60_000)
+        runCurrent()
+        val balls = lines.filter { it.contains(". Turret stop: ") }
+        assertEquals(
+            listOf("Shot 1 1/2", "Shot 1 2/2", "Shot 2 1/1", "Shot 3 1/3", "Shot 3 2/3", "Shot 3 3/3", "Shot 1 1/2", "Shot 1 2/2"),
+            balls.map { it.substringBefore(". Turret") },
+        )
+        assertEquals("No ball reached the switch: feeding stopped.", lines.last())
+        robot.close()
+    }
+
+    @Test
+    fun shotProgramRateChangeStopAndFullList() = runTest {
+        val robot = DemoRobotLink(backgroundScope)
+        val lines = mutableListOf<String>()
+        backgroundScope.launch { robot.lines.collect { lines += it } }
+        robot.send("n")
+        repeat(17) { robot.send("a0,0,0,0,1") }
+        runCurrent()
+        assertEquals("Shot 16: pan 0, tilt 0, top 0, bottom 0, 1 ball", lines[16])
+        assertEquals("Invalid shot: the program is full.", lines[17])
+        lines.clear()
+
+        robot.send("g2")
+        advanceTimeBy(5_000)
+        robot.send("g1.5")
+        runCurrent()
+        assertTrue(lines.contains("Shot program: 16 shots, 16 balls per round, 1.50 s per ball."))
+        robot.send("g0")
+        runCurrent()
+        assertEquals("Ball program stopped.", lines.last())
+        val fired = lines.count { it.contains(". Turret stop: ") }
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(fired, lines.count { it.contains(". Turret stop: ") })
+
+        robot.send("p353-2") // A ball program replaces the shot list
+        robot.send("p0")
+        robot.send("g2")
+        runCurrent()
+        assertEquals("Invalid shot program: add shots with 'a' first.", lines.last())
+        robot.close()
+    }
+
+    @Test
     fun repliesParseIntoTheRightEvents() = runTest {
         val robot = DemoRobotLink(backgroundScope)
         val parser = ReplyParser()
@@ -53,7 +130,7 @@ class DemoRobotTest {
         assertEquals(RobotEvent.Rejected("Invalid ball program."), events[2])
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), events[3])
         val status = (events[4] as RobotEvent.StatusReport).status
-        assertEquals("3.5.0", status.firmwareVersion)
+        assertEquals("3.6.0", status.firmwareVersion)
         assertEquals(750, status.topWheel)
         assertEquals(-300, status.bottomWheel)
         assertEquals(150.0, status.turretSpeed!!, 1e-9)

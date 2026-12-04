@@ -20,6 +20,29 @@ class CommandsTest {
         Commands.ballProgram(ProgramSpec(0, 0, 0, 2.0))
     }
 
+    @Test
+    fun shotPrograms() {
+        assertEquals("a-400,500,750,0,2", Commands.addShot(ShotCommand(-400, 500, 750, 0, 2)))
+        assertEquals("a3000,-3000,-4095,4095,9", Commands.addShot(ShotCommand(3000, -3000, -4095, 4095, 9)))
+        assertEquals("g2", Commands.runShotProgram(2.0))
+        assertEquals("g1.5", Commands.runShotProgram(1.5))
+        assertEquals("g0.01", Commands.runShotProgram(0.01))
+        assertEquals("n", Commands.NEW_SHOT_PROGRAM)
+        assertEquals("g0", Commands.STOP_SHOT_PROGRAM)
+        // The longest shot still fits the firmware's 32 characters
+        assertTrue(Commands.addShot(ShotCommand(-3000, -3000, -4095, -4095, 9)).length - 1 <= 32)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun shotOutOfReachIsRefused() {
+        Commands.addShot(ShotCommand(3001, 0, 0, 0, 1))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun aRateThatWouldReadAsStopIsRefused() {
+        Commands.runShotProgram(0.001)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun panMoveOfZeroWouldStopTheProgram() {
         Commands.pan(0)
@@ -146,6 +169,44 @@ class ReplyParserTest {
         assertEquals(true, status.invertTilt)
         assertEquals(true, status.hasSavedSettings)
         assertTrue(status.supportsReverseWheels)
+    }
+
+    @Test
+    fun shotProgramReplies() {
+        val parser = ReplyParser()
+        assertEquals(RobotEvent.ShotProgramCleared, parser.parse("Shot program cleared."))
+        assertEquals(
+            RobotEvent.ShotAdded(1, ShotCommand(-400, 500, 750, 0, 2)),
+            parser.parse("Shot 1: pan -400, tilt 500, top 750, bottom 0, 2 balls"),
+        )
+        assertEquals(
+            RobotEvent.ShotAdded(2, ShotCommand(0, 450, 500, 600, 1)),
+            parser.parse("Shot 2: pan 0, tilt 450, top 500, bottom 600, 1 ball"),
+        )
+        assertEquals(
+            RobotEvent.ShotProgramStarted(ShotProgramInfo(3, 6, 2.0)),
+            parser.parse("Shot program: 3 shots, 6 balls per round, 2.00 s per ball."),
+        )
+        assertEquals(RobotEvent.ShotBall(3, 2, 3, 1609), parser.parse("Shot 3 2/3. Turret stop: 1609 ms"))
+        assertEquals(RobotEvent.Rejected("Invalid shot: the program is full."), parser.parse("Invalid shot: the program is full."))
+        assertEquals(RobotEvent.Rejected("Invalid command: longer than 32 characters."), parser.parse("Invalid command: longer than 32 characters."))
+
+        val report = listOf(
+            "---Status---", "Feeding: ball program", "Shot program: 2 shots, 3 balls per round, 1.50 s per ball.",
+            "Turret per ball: about 391 ms turning, 1109 ms stopped.", "Version: 3.6.0", "-------",
+        ).mapNotNull { parser.parse(it) }
+        val status = (report.single() as RobotEvent.StatusReport).status
+        assertEquals(ShotProgramInfo(2, 3, 1.5), status.shotProgram)
+        assertEquals(null, status.program)
+        assertTrue(status.supportsShotPrograms)
+    }
+
+    @Test
+    fun shotProgramsNeedFirmware36() {
+        assertFalse(RobotStatus(firmwareVersion = "3.5.0").supportsShotPrograms)
+        assertTrue(RobotStatus(firmwareVersion = "3.6.0").supportsShotPrograms)
+        assertTrue(RobotStatus(firmwareVersion = "4.1.0").supportsShotPrograms)
+        assertTrue(RobotStatus().supportsShotPrograms)
     }
 
     @Test

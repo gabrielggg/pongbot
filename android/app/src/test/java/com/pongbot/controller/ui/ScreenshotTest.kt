@@ -9,10 +9,17 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.pongbot.controller.model.BuiltInTargets
+import com.pongbot.controller.model.Calibration
+import com.pongbot.controller.model.Landing
+import com.pongbot.controller.model.TablePoint
+import com.pongbot.controller.model.TestBall
+import com.pongbot.controller.model.Wheels
 import com.pongbot.controller.robot.FeedingMode
 import com.pongbot.controller.robot.PairedDevice
 import com.pongbot.controller.robot.ProgramSpec
 import com.pongbot.controller.robot.RobotStatus
+import com.pongbot.controller.robot.ShotProgramInfo
 import com.pongbot.controller.robot.Side
 import com.pongbot.controller.ui.theme.Pong
 import com.pongbot.controller.ui.theme.PongbotTheme
@@ -30,6 +37,18 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = RobolectricDeviceQualifiers.Pixel6)
 class ScreenshotTest {
+    @Test
+    fun targets() = shoot("targets", SampleStates.targets, Tab.DRILL)
+
+    @Test
+    fun targetsFull() = shoot("targets-full", SampleStates.targets, Tab.DRILL, tall = true, heightDp = 3400)
+
+    @Test
+    fun targetsRunning() = shoot("targets-running", SampleStates.targetsRunning, Tab.DRILL)
+
+    @Test
+    fun targetsMarking() = shoot("targets-marking", SampleStates.marking, Tab.DRILL)
+
     @Test
     fun drillRunning() = shoot("drill-running", SampleStates.running, Tab.DRILL)
 
@@ -65,8 +84,8 @@ class ScreenshotTest {
         }
     }
 
-    private fun shoot(name: String, state: UiState, tab: Tab, tall: Boolean = false) {
-        if (tall) RuntimeEnvironment.setQualifiers("+h2100dp")
+    private fun shoot(name: String, state: UiState, tab: Tab, tall: Boolean = false, heightDp: Int = 2100) {
+        if (tall) RuntimeEnvironment.setQualifiers("+h${heightDp}dp")
         captureRoboImage("screenshots/$name.png") { Screen(state, tab) }
     }
 
@@ -101,7 +120,7 @@ object SampleStates {
         link = LinkState(LinkStatus.CONNECTED, "JDY-31"),
         robot = RobotState(
             status = RobotStatus(
-                firmwareVersion = "3.5.0",
+                firmwareVersion = "3.6.0",
                 driversEnabled = true,
                 stepMode = 8,
                 panMaxSpeed = 2000.0,
@@ -117,6 +136,7 @@ object SampleStates {
             bottomWheel = 0,
             tiltSteps = 500,
         ),
+        drillMode = DrillMode.ZONES,
         drill = program,
         drillShot = "Topspin",
         log = listOf(
@@ -151,6 +171,53 @@ object SampleStates {
                 turningMs = 391,
                 shotCount = 5,
             ),
+        ),
+    )
+
+    private val shortLong = BuiltInTargets.programs.first { it.name == "Short, then long" }.program
+
+    private val learned = Calibration(
+        tests = listOf(
+            TestBall(Wheels(750, 0), 13.2, 37.4, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), 13.0, 38.1, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), -10.9, 36.8, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
+            TestBall(Wheels(500, 600), 0.0, 25.0, Landing.Net, TablePoint(1.82, 0.0)),
+        ),
+    )
+
+    val targets = ready.copy(
+        drillMode = DrillMode.TARGETS,
+        targets = shortLong,
+        selectedTarget = shortLong.targets[1].id,
+        calibration = learned,
+    )
+
+    val targetsRunning = targets.copy(
+        selectedTarget = null,
+        robot = targets.robot.copy(
+            shots = targets.shotCommands(),
+            run = RunState(
+                mode = FeedingMode.PROGRAM,
+                shotProgram = ShotProgramInfo(3, 3, 2.5),
+                shot = 2,
+                sideBall = 1,
+                sideTotal = 1,
+                balls = 5,
+                stopMs = 2109,
+                turningMs = 391,
+                shotCount = 5,
+            ),
+        ),
+    )
+
+    val marking = targets.copy(
+        test = TestState(
+            targetId = shortLong.targets[1].id,
+            point = shortLong.targets[1].point,
+            spin = shortLong.targets[1].spin,
+            panDeg = 10.5,
+            tiltDeg = 36.9,
+            phase = TestPhase.MARKING,
         ),
     )
 

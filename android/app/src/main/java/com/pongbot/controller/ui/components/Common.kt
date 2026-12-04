@@ -144,11 +144,12 @@ fun CountStepper(
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     range: IntRange = 0..9,
+    label: (Int) -> String = { "$it" },
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         StepButton(PongIcons.Minus, "Fewer", enabled = value > range.first) { onChange(value - 1) }
         Text(
-            "$value",
+            label(value),
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(min = 30.dp),

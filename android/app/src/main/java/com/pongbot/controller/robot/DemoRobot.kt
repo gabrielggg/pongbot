@@ -13,8 +13,8 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.5.0), including ball programs with the firmware's timing, and runs out of balls after
- * [turretCapacity] balls. The turret is "refilled" whenever feeding starts.
+ * firmware (version 3.6.0), including ball programs and shot programs with the firmware's timing, and runs out of
+ * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts.
  */
 class DemoRobotLink(
     private val scope: CoroutineScope,
@@ -44,6 +44,10 @@ class DemoRobotLink(
     private var feeding = FeedingMode.OFF
     private var program: ProgramSpec? = null
     private var pauseMs = 500
+    private val shots = mutableListOf<ShotCommand>()
+    private var shotsLoaded = false // false once a ball program has replaced the shot list
+    private var runningShots = false
+    private var shotSeconds = 2.0
 
     override suspend fun send(command: String) = handle(command.trim())
 
@@ -89,6 +93,14 @@ class DemoRobotLink(
             }
             'b' -> setWheel(Wheel.BOTTOM, value)
             'B' -> setWheel(Wheel.TOP, value)
+            'n' -> {
+                if (feeding == FeedingMode.PROGRAM) stopFeeding()
+                shots.clear()
+                shotsLoaded = true
+                say("Shot program cleared.")
+            }
+            'a' -> addShot(value)
+            'g' -> handleGo(value)
             'U' -> say("Saved to EEPROM.")
             'R' -> report()
         }
@@ -130,11 +142,126 @@ class DemoRobotLink(
         }
         stopFeeding()
         program = spec
+        shots.clear()
+        shotsLoaded = false
         feeding = FeedingMode.PROGRAM
         ballsFired = 0
         balls = turretCapacity
         announceProgram(spec)
         feedJob = scope.launch { runProgram() }
+    }
+
+    private fun addShot(value: String) {
+        if (feeding == FeedingMode.PROGRAM) {
+            say("Invalid shot: stop the program first.")
+            return
+        }
+        if (!shotsLoaded) {
+            shots.clear()
+            shotsLoaded = true
+        }
+        if (shots.size >= Commands.MAX_SHOTS) {
+            say("Invalid shot: the program is full.")
+            return
+        }
+        val v = if (SHOT.matches(value)) value.split(',').map { it.toInt() } else null
+        val limit = Commands.MAX_SHOT_POSITION
+        val pwm = Commands.PWM_MAX
+        if (v == null || v[0] !in -limit..limit || v[1] !in -limit..limit || v[2] !in -pwm..pwm || v[3] !in -pwm..pwm || v[4] !in 1..9) {
+            say("Invalid shot.")
+            return
+        }
+        val shot = ShotCommand(v[0], v[1], v[2], v[3], v[4])
+        shots += shot
+        say("Shot ${shots.size}: pan ${shot.pan}, tilt ${shot.tilt}, top ${shot.top}, bottom ${shot.bottom}, ${shot.balls} ${if (shot.balls == 1) "ball" else "balls"}")
+    }
+
+    private fun handleGo(value: String) {
+        if (value == "0") {
+            if (feeding == FeedingMode.PROGRAM) stopFeeding()
+            say("Ball program stopped.")
+            return
+        }
+        val seconds = value.toDoubleOrNull()
+        if (!DECIMAL.matches(value) || seconds == null || seconds <= 0 || seconds > Commands.MAX_SECONDS_PER_BALL) {
+            say("Invalid shot program: the time per ball must be more than 0 and at most 60 seconds.")
+            return
+        }
+        if (!shotsLoaded || shots.isEmpty()) {
+            say("Invalid shot program: add shots with 'a' first.")
+            return
+        }
+        shotSeconds = (seconds * 1000).roundToLong() / 1000.0
+        if (!runningShots) {
+            stopFeeding()
+            feeding = FeedingMode.PROGRAM
+            runningShots = true
+            ballsFired = 0
+            balls = turretCapacity
+            feedJob = scope.launch { runShots() }
+        }
+        announceShots()
+    }
+
+    private fun announceShots() {
+        say("Shot program: ${shots.size} shots, ${shots.sumOf { it.balls }} balls per round, ${f2(shotSeconds)} s per ball.")
+        val turning = Geometry.turningMs(turretSpeed)
+        val stop = Geometry.stopMs(shotSeconds, turning)
+        say("Turret per ball: about ${turning.roundToInt()} ms turning, ${stop.roundToInt()} ms stopped.")
+        if (stop <= 0.0) say("Too fast for the turret: the fastest is about ${f2(turning / 1000)} s per ball.")
+    }
+
+    /** Points pan and tilt at a shot and sets its wheels. Returns how long the wheels need before the next ball. */
+    private fun aimAt(shot: ShotCommand): Long {
+        panSteps = shot.pan.toLong()
+        tiltSteps = -shot.tilt.toLong() // The firmware counts tilt the other way round from 't'
+        var spinUp = 0L
+        for ((wheel, speed) in listOf(Wheel.TOP to shot.top, Wheel.BOTTOM to shot.bottom)) {
+            val current = if (wheel == Wheel.TOP) topWheel else bottomWheel
+            if (current == speed) continue
+            val braking = (speed > 0 && current < 0) || (speed < 0 && current > 0)
+            if (wheel == Wheel.TOP) topWheel = speed else bottomWheel = speed
+            spinUp = maxOf(spinUp, WHEEL_SPIN_UP_MS + if (braking) BRAKE_MS else 0L)
+        }
+        return spinUp
+    }
+
+    private suspend fun runShots() {
+        var index = 0
+        var ballsHere = 0
+        var spinUp = aimAt(shots[0])
+        delay(PAN_MOVE_MS)
+        if (spinUp > PAN_MOVE_MS) delay(spinUp - PAN_MOVE_MS)
+        while (true) {
+            val shot = shots[index]
+            val turning = Geometry.turningMs(turretSpeed)
+            if (balls == 0) {
+                outOfBalls()
+                return
+            }
+            delay(turning.toLong())
+            balls--
+            ballsFired++
+            ballsHere++
+            val stop = Geometry.stopMs(shotSeconds, turning).roundToLong()
+            say("Shot ${index + 1} $ballsHere/${shot.balls}. Turret stop: $stop ms")
+            if (ballsHere < shot.balls) {
+                delay(stop)
+                continue
+            }
+            ballsHere = 0
+            val next = (index + 1) % shots.size
+            if (next == index) {
+                delay(stop)
+                continue
+            }
+            index = next
+            delay(PAN_AFTER_BALL_MS)
+            spinUp = aimAt(shots[index])
+            delay(PAN_MOVE_MS)
+            val wait = maxOf(stop - PAN_AFTER_BALL_MS - PAN_MOVE_MS, spinUp - PAN_MOVE_MS)
+            if (wait > 0) delay(wait)
+        }
     }
 
     private fun announceProgram(spec: ProgramSpec) {
@@ -216,6 +343,7 @@ class DemoRobotLink(
         say("No ball reached the switch: feeding stopped.")
         feeding = FeedingMode.OFF
         program = null
+        runningShots = false
     }
 
     private fun stopFeeding() {
@@ -223,6 +351,7 @@ class DemoRobotLink(
         feedJob = null
         feeding = FeedingMode.OFF
         program = null
+        runningShots = false
     }
 
     private fun handleStepMode(value: String) {
@@ -279,6 +408,11 @@ class DemoRobotLink(
         )
         val currentProgram = program
         when {
+            feeding == FeedingMode.PROGRAM && runningShots -> {
+                lines += "Feeding: ball program"
+                lines += "Shot program: ${shots.size} shots, ${shots.sumOf { it.balls }} balls per round, ${f2(shotSeconds)} s per ball."
+                lines += "Turret per ball: about ${turning.roundToInt()} ms turning, ${Geometry.stopMs(shotSeconds, turning).roundToInt()} ms stopped."
+            }
             feeding == FeedingMode.PROGRAM && currentProgram != null -> {
                 lines += "Feeding: ball program"
                 lines += "Ball program: left ${currentProgram.left}, center ${currentProgram.center}, right ${currentProgram.right}, ${f2(currentProgram.secondsPerBall)} s per ball."
@@ -298,7 +432,7 @@ class DemoRobotLink(
             "Ball switch: released",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.5.0",
+            "Version: 3.6.0",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",
@@ -334,6 +468,10 @@ class DemoRobotLink(
         const val PAN_MOVE_MS = 500L
         const val PAN_AFTER_BALL_MS = 250L
         const val OUT_OF_BALLS_SEARCH_MS = 1200L
+        const val WHEEL_SPIN_UP_MS = 1000L
+        const val BRAKE_MS = 500L
+        val SHOT = Regex("[+-]?\\d{1,9}(,[+-]?\\d{1,9}){4}")
+        val DECIMAL = Regex("\\d*\\.?\\d*")
         val PROGRAM = Regex("(\\d)(\\d)(\\d)-(\\d*\\.?\\d*)")
         val LEADING_LONG = Regex("^[+-]?\\d+")
         val LEADING_DOUBLE = Regex("^[+-]?(\\d+\\.?\\d*|\\.\\d+)")

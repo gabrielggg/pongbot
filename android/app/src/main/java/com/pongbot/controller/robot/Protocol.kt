@@ -54,6 +54,12 @@ data class ProgramSpec(val left: Int, val center: Int, val right: Int, val secon
     fun round(): List<Side> = Side.entries.flatMap { side -> List(count(side)) { side } }
 }
 
+/** One shot of a shot program, as the firmware takes it ('a'): pan and tilt in steps from home, wheel speeds, balls. */
+data class ShotCommand(val pan: Int, val tilt: Int, val top: Int, val bottom: Int, val balls: Int)
+
+/** What the robot says about the shot program it runs. */
+data class ShotProgramInfo(val shots: Int, val ballsPerRound: Int, val secondsPerBall: Double)
+
 /** Builds the firmware's serial commands. Each one is sent followed by a newline. */
 object Commands {
     const val MAX_SECONDS_PER_BALL = 60.0
@@ -61,6 +67,12 @@ object Commands {
     const val PWM_MAX = 4095
     val STEP_MODES = listOf(1, 2, 4, 8, 16)
 
+    /** The firmware's MAX_SHOT_POSITION and MAX_PROGRAM_STEPS. */
+    const val MAX_SHOT_POSITION = 3000
+    const val MAX_SHOTS = 16
+
+    const val NEW_SHOT_PROGRAM = "n"
+    const val STOP_SHOT_PROGRAM = "g0"
     const val STOP_PROGRAM = "p0"
     const val STOP_FEEDING = "x0"
     const val SET_HOME = "h"
@@ -73,6 +85,21 @@ object Commands {
         require(program.total > 0) { "A program needs at least one ball" }
         require(program.secondsPerBall > 0 && program.secondsPerBall <= MAX_SECONDS_PER_BALL) { "0 to 60 seconds per ball" }
         return "p${program.left}${program.center}${program.right}-${number(program.secondsPerBall)}"
+    }
+
+    fun addShot(shot: ShotCommand): String {
+        require(shot.pan in -MAX_SHOT_POSITION..MAX_SHOT_POSITION && shot.tilt in -MAX_SHOT_POSITION..MAX_SHOT_POSITION) {
+            "Pan and tilt must be within $MAX_SHOT_POSITION steps of home"
+        }
+        require(shot.top in -PWM_MAX..PWM_MAX && shot.bottom in -PWM_MAX..PWM_MAX) { "Wheel speeds are -4095 to 4095" }
+        require(shot.balls in 1..9) { "1 to 9 balls per shot" }
+        return "a${shot.pan},${shot.tilt},${shot.top},${shot.bottom},${shot.balls}"
+    }
+
+    /** Runs the shot program, or changes its rate if it's running. */
+    fun runShotProgram(secondsPerBall: Double): String {
+        require(secondsPerBall >= 0.01 && secondsPerBall <= MAX_SECONDS_PER_BALL) { "0.01 to 60 seconds per ball" }
+        return "g${number(secondsPerBall)}"
     }
 
     /** A relative pan move. Never 0 steps: "p0" means "stop the ball program". */
@@ -120,6 +147,7 @@ data class RobotStatus(
     val turretSpeed: Double? = null,
     val feeding: FeedingMode? = null,
     val program: ProgramSpec? = null,
+    val shotProgram: ShotProgramInfo? = null,
     val turningMs: Int? = null,
     val ballsFired: Int? = null,
     val switchPressed: Boolean? = null,
@@ -131,12 +159,16 @@ data class RobotStatus(
     val hasSavedSettings: Boolean? = null,
 ) {
     /** Reversing wheels came with firmware 3.5.0. Unknown versions are assumed to have it. */
-    val supportsReverseWheels: Boolean
-        get() {
-            val parts = firmwareVersion?.split('.')?.mapNotNull { it.trim().toIntOrNull() } ?: return true
-            if (parts.size < 2) return true
-            return parts[0] > 3 || (parts[0] == 3 && parts[1] >= 5)
-        }
+    val supportsReverseWheels: Boolean get() = atLeast(3, 5)
+
+    /** Shot programs ('n', 'a', 'g') came with firmware 3.6.0. */
+    val supportsShotPrograms: Boolean get() = atLeast(3, 6)
+
+    private fun atLeast(major: Int, minor: Int): Boolean {
+        val parts = firmwareVersion?.split('.')?.mapNotNull { it.trim().toIntOrNull() } ?: return true
+        if (parts.size < 2) return true
+        return parts[0] > major || (parts[0] == major && parts[1] >= minor)
+    }
 
     /** Values this report has replace the ones in [previous]. */
     fun mergedOver(previous: RobotStatus): RobotStatus = RobotStatus(
@@ -150,6 +182,7 @@ data class RobotStatus(
         turretSpeed = turretSpeed ?: previous.turretSpeed,
         feeding = feeding ?: previous.feeding,
         program = program ?: previous.program,
+        shotProgram = shotProgram ?: previous.shotProgram,
         turningMs = turningMs ?: previous.turningMs,
         ballsFired = ballsFired ?: previous.ballsFired,
         switchPressed = switchPressed ?: previous.switchPressed,
@@ -168,6 +201,14 @@ sealed interface RobotEvent {
     data class TurretTiming(val turningMs: Int, val stoppedMs: Int?) : RobotEvent
     data class TooFast(val fastestSeconds: Double) : RobotEvent
     data class ProgramBall(val side: Side, val number: Int, val total: Int, val stopMs: Int) : RobotEvent
+    data object ShotProgramCleared : RobotEvent
+
+    /** [index] counts from 1. */
+    data class ShotAdded(val index: Int, val shot: ShotCommand) : RobotEvent
+    data class ShotProgramStarted(val info: ShotProgramInfo) : RobotEvent
+
+    /** Ball [number] of [total] at shot [shot] (from 1). */
+    data class ShotBall(val shot: Int, val number: Int, val total: Int, val stopMs: Int) : RobotEvent
     data class FeedBall(val stopMs: Int) : RobotEvent
     data object OutOfBalls : RobotEvent
     data object ProgramStopped : RobotEvent
@@ -246,6 +287,15 @@ class ReplyParser {
             val side = Side.fromLabel(m.groupValues[1]) ?: return null
             return RobotEvent.ProgramBall(side, m.groupValues[2].toInt(), m.groupValues[3].toInt(), m.groupValues[4].toInt())
         }
+        SHOT_ADDED.matchEntire(line)?.let { m ->
+            val v = m.groupValues.drop(1).map { it.toInt() }
+            return RobotEvent.ShotAdded(v[0], ShotCommand(v[1], v[2], v[3], v[4], v[5]))
+        }
+        SHOT_PROGRAM.matchEntire(line)?.let { m -> return RobotEvent.ShotProgramStarted(shotProgramInfo(m)) }
+        SHOT_BALL.matchEntire(line)?.let { m ->
+            val v = m.groupValues.drop(1).map { it.toInt() }
+            return RobotEvent.ShotBall(v[0], v[1], v[2], v[3])
+        }
         FEED_BALL.matchEntire(line)?.let { m -> return RobotEvent.FeedBall(m.groupValues[1].toInt()) }
         FEED_STARTED.matchEntire(line)?.let { m -> return RobotEvent.FeedStarted(m.groupValues[1].toInt()) }
         PAN_MOVED.matchEntire(line)?.let { m -> return RobotEvent.PanMoved(m.groupValues[1].toLong()) }
@@ -273,6 +323,7 @@ class ReplyParser {
         return when (line) {
             "No ball reached the switch: feeding stopped." -> RobotEvent.OutOfBalls
             "Ball program stopped." -> RobotEvent.ProgramStopped
+            "Shot program cleared." -> RobotEvent.ShotProgramCleared
             "Slider stopped." -> RobotEvent.FeedStopped
             "Motors enabled." -> RobotEvent.DriversEnabled(true)
             "Motors disabled." -> RobotEvent.DriversEnabled(false)
@@ -304,6 +355,7 @@ class ReplyParser {
                 val (left, center, right, seconds) = m.destructured
                 ProgramSpec(left.toInt(), center.toInt(), right.toInt(), seconds.toDouble())
             },
+            shotProgram = report["Shot program"]?.let { SHOT_PROGRAM_VALUE.matchEntire(it.trim()) }?.let(::shotProgramInfo),
             turningMs = turretTiming,
             ballsFired = report["Balls fired"]?.trim()?.toIntOrNull(),
             switchPressed = report["Ball switch"]?.trim()?.let { it == "pressed" },
@@ -322,6 +374,9 @@ class ReplyParser {
 
     private fun number(value: String?): Double? = value?.let { NUMBER.find(it)?.value?.toDoubleOrNull() }
 
+    private fun shotProgramInfo(m: MatchResult) =
+        ShotProgramInfo(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toDouble())
+
     private companion object {
         val NUMBER = Regex("-?\\d+(?:\\.\\d+)?")
         val PROGRAM = Regex("Ball program: left (\\d), center (\\d), right (\\d), ([\\d.]+) s per ball\\.")
@@ -330,6 +385,10 @@ class ReplyParser {
         val TOO_FAST = Regex("Too fast for the turret: the fastest is about ([\\d.]+) s per ball\\.")
         val PROGRAM_BALL = Regex("(Left|Center|Right) (\\d+)/(\\d+)\\. Turret stop: (\\d+) ms")
         val FEED_BALL = Regex("Ball fired\\. Turret stop: (\\d+) ms")
+        val SHOT_ADDED = Regex("Shot (\\d+): pan (-?\\d+), tilt (-?\\d+), top (-?\\d+), bottom (-?\\d+), (\\d+) balls?")
+        val SHOT_PROGRAM = Regex("Shot program: (\\d+) shots?, (\\d+) balls? per round, ([\\d.]+) s per ball\\.")
+        val SHOT_PROGRAM_VALUE = Regex("(\\d+) shots?, (\\d+) balls? per round, ([\\d.]+) s per ball\\.")
+        val SHOT_BALL = Regex("Shot (\\d+) (\\d+)/(\\d+)\\. Turret stop: (\\d+) ms")
         val FEED_STARTED = Regex("Slider pause: (\\d+) ms")
         val PAN_MOVED = Regex("Manual pan movement: (-?\\d+) steps")
         val STEP_MODE = Regex("Set to (\\d+) step mode\\.")

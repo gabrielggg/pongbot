@@ -1,8 +1,16 @@
 package com.pongbot.controller.ui
 
+import com.pongbot.controller.model.AimModel
 import com.pongbot.controller.model.BuiltInPresets
+import com.pongbot.controller.model.BuiltInTargets
+import com.pongbot.controller.model.Calibration
 import com.pongbot.controller.model.DrillPreset
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.SpinChoice
+import com.pongbot.controller.model.TablePoint
+import com.pongbot.controller.model.Target
+import com.pongbot.controller.model.TargetPreset
+import com.pongbot.controller.model.TargetProgram
 import com.pongbot.controller.robot.Axis
 import com.pongbot.controller.robot.FeedingMode
 import com.pongbot.controller.robot.Geometry
@@ -10,6 +18,8 @@ import com.pongbot.controller.robot.PairedDevice
 import com.pongbot.controller.robot.ProgramSpec
 import com.pongbot.controller.robot.RobotEvent
 import com.pongbot.controller.robot.RobotStatus
+import com.pongbot.controller.robot.ShotCommand
+import com.pongbot.controller.robot.ShotProgramInfo
 import com.pongbot.controller.robot.Side
 import com.pongbot.controller.robot.Wheel
 import kotlin.math.roundToLong
@@ -38,8 +48,14 @@ data class LogEntry(val id: Long, val kind: LogKind, val text: String)
 /** What the robot is feeding right now, as far as its replies tell. */
 data class RunState(
     val mode: FeedingMode = FeedingMode.OFF,
+    /** A ball program ('p'): balls per side. */
     val program: ProgramSpec? = null,
+    /** A shot program ('g'). */
+    val shotProgram: ShotProgramInfo? = null,
     val side: Side? = null,
+    /** Shot being fired in a shot program, from 1. */
+    val shot: Int? = null,
+    /** Balls fired at the current side or shot, of [sideTotal]. */
     val sideBall: Int = 0,
     val sideTotal: Int = 0,
     val balls: Int = 0,
@@ -51,6 +67,7 @@ data class RunState(
     val shotCount: Int = 0,
 ) {
     val isRunning: Boolean get() = mode != FeedingMode.OFF
+    val isShotProgram: Boolean get() = mode == FeedingMode.PROGRAM && shotProgram != null
 
     /** The side pan goes to after this one, when the current side is done. */
     val nextSide: Side?
@@ -69,6 +86,8 @@ data class RobotState(
     val topWheel: Int = 0,
     val bottomWheel: Int = 0,
     val outOfBalls: Boolean = false,
+    /** The shot list the robot holds, as it acknowledged each 'a'. */
+    val shots: List<ShotCommand> = emptyList(),
 ) {
     val stepMode: Int get() = status.stepMode ?: Geometry.DEFAULT_STEP_MODE
     val turretSpeed: Double get() = status.turretSpeed ?: Geometry.DEFAULT_TURRET_SPEED
@@ -80,11 +99,46 @@ data class RobotState(
 
     fun withWheel(wheel: Wheel, speed: Int): RobotState =
         if (wheel == Wheel.TOP) copy(topWheel = speed) else copy(bottomWheel = speed)
+
+    /** Where a shot sends pan and tilt, and the wheels it sets. Relative moves count from there. */
+    fun aimedAt(shot: ShotCommand?): RobotState =
+        if (shot == null) this else copy(panSteps = shot.pan.toLong(), tiltSteps = shot.tilt.toLong(), topWheel = shot.top, bottomWheel = shot.bottom)
 }
+
+/** The Drill tab plays either targets anywhere on the table (a shot program) or the three zones (a ball program). */
+enum class DrillMode(val label: String, val subtitle: String) {
+    TARGETS("Targets", "Shot program: any spot, any spin"),
+    ZONES("Zones", "Ball program: left, center, right"),
+}
+
+/** Sending a program to the robot, one command at a time. */
+data class UploadState(val sent: Int, val total: Int)
+
+enum class TestPhase { SENDING, FIRING, MARKING }
+
+/** A test ball: aimed at [point] with [spin], fired, then waiting for the player to mark where it landed. */
+data class TestState(
+    val targetId: Long?,
+    val point: TablePoint,
+    val spin: SpinChoice,
+    val panDeg: Double,
+    val tiltDeg: Double,
+    val phase: TestPhase,
+)
 
 data class UiState(
     val link: LinkState = LinkState(),
     val robot: RobotState = RobotState(),
+    val drillMode: DrillMode = DrillMode.TARGETS,
+    val targets: TargetProgram = BuiltInTargets.programs.first().program,
+    val selectedTarget: Long? = null,
+    val snapToGrid: Boolean = true,
+    /** The spin new targets get: the last one chosen. */
+    val newTargetSpin: SpinChoice = SpinChoice.of(BuiltInPresets.shots.first()),
+    val targetPresets: List<TargetPreset> = BuiltInTargets.programs,
+    val calibration: Calibration = Calibration(),
+    val upload: UploadState? = null,
+    val test: TestState? = null,
     val drill: ProgramSpec = BuiltInPresets.drills.first().program,
     /** Shot to set up when a drill starts, by name. Null leaves the wheels as they are. */
     val drillShot: String? = null,
@@ -101,7 +155,21 @@ data class UiState(
 
     /** The drill on screen differs from the program the robot is running. */
     val drillChangedWhileRunning: Boolean
-        get() = robot.run.mode == FeedingMode.PROGRAM && !drill.sameBalls(robot.run.program)
+        get() = robot.run.mode == FeedingMode.PROGRAM && robot.run.program != null && !drill.sameBalls(robot.run.program)
+
+    val aimModel: AimModel get() = AimModel(calibration)
+
+    val selected: Target? get() = targets.target(selectedTarget)
+
+    /** The shots the targets on screen turn into, with the current aim and step mode. */
+    fun shotCommands(model: AimModel = aimModel): List<ShotCommand> = targets.targets.map { target ->
+        val aim = model.aim(target.point, target.spin, robot.stepMode)
+        ShotCommand(aim.panSteps, aim.tiltSteps, target.spin.top, target.spin.bottom, target.balls)
+    }
+
+    /** The targets on screen (or their aim) differ from the shot program the robot is running. */
+    val targetsChangedWhileRunning: Boolean
+        get() = robot.run.isShotProgram && test == null && upload == null && robot.shots != shotCommands()
 }
 
 /** Applies what the robot said to what the app knows about it. */
@@ -121,9 +189,41 @@ object RobotReducer {
                         sideTotal = first?.let { event.program.count(it) } ?: 0,
                     ),
                     outOfBalls = false,
+                    shots = emptyList(), // A ball program replaces the robot's shot list
                 )
             }
         }
+        RobotEvent.ShotProgramCleared -> state.copy(
+            shots = emptyList(),
+            run = if (state.run.mode == FeedingMode.PROGRAM) RunState() else state.run,
+        )
+        is RobotEvent.ShotAdded -> state.copy(shots = state.shots.take(event.index - 1) + event.shot)
+        is RobotEvent.ShotProgramStarted -> {
+            val run = state.run
+            val sameProgram = run.isShotProgram && run.shotProgram?.shots == event.info.shots &&
+                run.shotProgram.ballsPerRound == event.info.ballsPerRound
+            if (sameProgram) {
+                state.copy(run = run.copy(shotProgram = event.info), outOfBalls = false) // Only the rate changed
+            } else {
+                val first = state.shots.firstOrNull()
+                state.aimedAt(first).copy(
+                    run = RunState(mode = FeedingMode.PROGRAM, shotProgram = event.info, shot = 1, sideTotal = first?.balls ?: 0),
+                    outOfBalls = false,
+                )
+            }
+        }
+        is RobotEvent.ShotBall -> state.aimedAt(state.shots.getOrNull(event.shot - 1)).copy(
+            run = state.run.copy(
+                mode = FeedingMode.PROGRAM,
+                side = null,
+                shot = event.shot,
+                sideBall = event.number,
+                sideTotal = event.total,
+                balls = state.run.balls + 1,
+                stopMs = event.stopMs,
+                shotCount = state.run.shotCount + 1,
+            ),
+        )
         is RobotEvent.TurretTiming -> state.copy(
             run = state.run.copy(turningMs = event.turningMs, stopMs = event.stoppedMs ?: state.run.stopMs),
             status = state.status.copy(turningMs = event.turningMs),
@@ -199,9 +299,12 @@ object RobotReducer {
         val run = when (report.feeding) {
             FeedingMode.OFF -> RunState()
             FeedingMode.PROGRAM -> if (state.run.mode == FeedingMode.PROGRAM) {
-                state.run.copy(program = report.program ?: state.run.program)
+                state.run.copy(
+                    program = report.program ?: state.run.program.takeIf { report.shotProgram == null },
+                    shotProgram = report.shotProgram ?: state.run.shotProgram.takeIf { report.program == null },
+                )
             } else {
-                RunState(mode = FeedingMode.PROGRAM, program = report.program, turningMs = report.turningMs)
+                RunState(mode = FeedingMode.PROGRAM, program = report.program, shotProgram = report.shotProgram, turningMs = report.turningMs)
             }
             FeedingMode.AT_POSITION -> if (state.run.mode == FeedingMode.AT_POSITION) state.run else RunState(mode = FeedingMode.AT_POSITION)
             null -> state.run

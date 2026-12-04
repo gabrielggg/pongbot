@@ -1,10 +1,10 @@
 # Pongbot Android app
 
-A remote control for pongbot over Bluetooth. Build ball programs on a picture of the table, set topspin or backspin, aim the robot and tune its settings. Every command the firmware understands is available, and the app follows what the robot reports back.
+A remote control for pongbot over Bluetooth. Put targets anywhere on the table, each with topspin, backspin or no spin, and the robot works out how to aim at them and learns from test balls. You can also run the simple left, center and right drills, set the spin, aim the robot and tune its settings. Every command the firmware understands is available, and the app follows what the robot reports back.
 
-| Drill | Spin | Connect |
-|---|---|---|
-| <img src="app/screenshots/drill-running.png" width="260"> | <img src="app/screenshots/spin.png" width="260"> | <img src="app/screenshots/connect-sheet.png" width="260"> |
+| Targets | Marking a test ball | Zones | Spin |
+|---|---|---|---|
+| <img src="app/screenshots/targets.png" width="200"> | <img src="app/screenshots/targets-marking.png" width="200"> | <img src="app/screenshots/drill-running.png" width="200"> | <img src="app/screenshots/spin.png" width="200"> |
 
 More screenshots are in [`app/screenshots`](app/screenshots).
 
@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** copy `pongbot-1.0-debug.apk` to the phone and open it. Android asks you to allow installing apps from that source (your file manager or browser) the first time.
+- **From an APK:** copy `pongbot-1.1-debug.apk` to the phone and open it. Android asks you to allow installing apps from that source (your file manager or browser) the first time.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -30,6 +30,33 @@ No robot at hand? Tap **Try the demo robot** in the same sheet. It's a pretend r
 Each control sends one of the firmware's serial commands, shown here in brackets. See the main [README](../README.md#serial-commands) for the commands themselves.
 
 ### Drill
+
+At the top, pick **Targets** (any spot, any spin) or **Zones** (left, center and right). Targets need firmware 3.6.0 or newer.
+
+#### Targets
+
+A program of up to 16 targets anywhere on the player's half. Each target has its own spin and number of balls. The robot fires them in order, round after round, until the turret is empty.
+
+- **Where the balls go:** tap the table to add a target, tap a target to pick it, and drag it to move it. With **Grid** on, targets snap to nine spots: short, mid and long, by left, center and right. Turn it off to put a target anywhere. The color is the spin: orange topspin, blue backspin, grey none.
+- **The picked target:** its spin, from your shots (Topspin, Backspin, No spin and the ones you saved in the Spin tab), the balls in a row (1 to 9), and its place in the order. It shows the pan and tilt the robot will use, and warns about spots it may not reach.
+- **Order:** the targets in firing order. Each change of spin between two targets costs about a second while the wheels speed up.
+- **Rhythm:** seconds per ball, as for zones.
+- **Aim:** what the app has learned from test balls (see below).
+- **Programs:** built-in programs (Long corners, Short then long, Falkenberg, Mixed spin) and your own. Tap to load, **Save** to keep the current one, long-press one of yours to delete it.
+- **Start** sends the program one command at a time and waits for each answer: `n`, then `a<pan>,<tilt>,<top>,<bottom>,<balls>` for each target, then `g<seconds>`. **Stop** sends `g0`. While it runs, the target being fired at glows. Moving the rhythm slider sends a new `g` without starting over. Changing the targets shows **Apply**, which sends the program again.
+
+#### How the robot aims at a target
+
+Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that depends on the spin:
+
+- The starting point is your tested shots. Topspin (`B750 b0 t500`) and Backspin (`B500 b600 t450`) both land about 15 cm before the end line. A shot without a tested tilt starts in between.
+- For shorter balls the app lowers the tilt. How much comes from a flight model of a table tennis ball with drag and spin. Topspin dives, so it needs a bigger change of tilt for the same change of length: about 5 cm per degree, against 7.5 with no spin and 10 with backspin. A short topspin ball is about 15° lower than a long one.
+- These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
+- Each mark corrects the height for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
+- **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all. **Robot behind its end line** is where the ball leaves the robot: 10 cm unless you change it.
+- A fast ball can't drop steeply enough to land just behind the net. The app warns when a target is very short. A slower shot (lower wheel speeds, saved in the Spin tab) reaches shorter.
+
+#### Zones
 
 - **Where the balls go:** tap a zone on the table to add a ball there, or use − and + under it (0 to 9 per side). The round preview underneath shows the firing order.
 - **Rhythm:** seconds per ball, from 0.4 to 6, with presets. The bar underneath shows how each ball's time splits between the turret turning and waiting. That's the same calculation the firmware does, and it warns you when you ask for more than the turret can do.
@@ -66,9 +93,11 @@ Everything the app sends and the robot answers. Quick buttons send common comman
 
 ## Things to know
 
-- The firmware doesn't answer the tilt command, so the app counts tilt steps itself from home. The robot's status report and `h` set it right again.
+- The firmware doesn't answer the tilt command, so the app counts tilt steps itself from home. The robot's status report and `h` set it right again. After a target program ends, the app asks for a status report, because the robot may already have turned to the next target.
+- Targets are aimed from home. Make home the same every time: the robot pointing at the middle of the table, at the tilt you tested the shots from. That's normally where it rests when you switch it on. Test balls learned with one home are wrong for another.
+- If left and right look swapped after a few test balls, the app says so. Turn on **Reverse pan** in the Robot tab and undo those test balls.
 - The screen stays on while balls are flying.
-- Your drills and shots are kept on the phone.
+- Your drills, target programs, shots and test balls are kept on the phone.
 
 ## Code
 
@@ -80,14 +109,16 @@ Kotlin with Jetpack Compose (Material 3), in a single activity.
 | `robot/Geometry.kt` | The robot's mechanics and the turret timing (the same calculation as the firmware's `nominalBallMoveMs()`) |
 | `robot/RobotLink.kt` | Bluetooth Classic serial (SPP) connection to the JDY-31 |
 | `robot/DemoRobot.kt` | The demo robot |
-| `model/Presets.kt` | Built-in drills and shots, spin calculation, saving presets |
+| `model/Presets.kt` | Built-in drills and shots, spin calculation, saving presets, programs and test balls |
+| `model/Targets.kt` | The table, targets, target programs and the built-in ones |
+| `model/AimModel.kt` | Pan and tilt for any spot: the tested shots, the flight model's slopes and what test balls taught it |
 | `ui/State.kt` | App state and `RobotReducer`, which applies each robot event |
-| `ui/PongbotViewModel.kt` | Connection, sending commands in order, limiting how often slider changes are sent, presets |
+| `ui/PongbotViewModel.kt` | Connection, sending commands in order, sending programs one answered command at a time, test balls, presets |
 | `ui/PongbotApp.kt` | App frame, tabs, connection sheet, out-of-balls dialog |
-| `ui/screens/` | Drill, Spin, Aim, Robot and Console tabs |
-| `ui/components/` | The table, the spin view and shared pieces |
+| `ui/screens/` | Drill (with `TargetsScreen.kt` for targets), Spin, Aim, Robot and Console tabs |
+| `ui/components/` | The zones table, the targets table, the spin view and shared pieces |
 
 Tests:
 
-- `./gradlew testDebugUnitTest` runs the unit tests. They check the reply parser against the firmware's real output, the turret timing against the firmware's numbers, the demo robot and the reducer.
+- `./gradlew testDebugUnitTest` runs the unit tests. They check the reply parser against the firmware's real output, the turret timing against the firmware's numbers, the demo robot and the reducer. The aim model is tested against a pretend robot whose balls fly differently from the starting guess: after six test balls it hits new targets within 5 cm. The view model is tested against the demo robot: programs go out one answered command at a time, and a test ball stops after one ball.
 - `./gradlew recordRoborazziDebug` renders every screen to `app/screenshots` with Robolectric, without an emulator.

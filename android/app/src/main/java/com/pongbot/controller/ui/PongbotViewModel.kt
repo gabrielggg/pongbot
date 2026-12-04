@@ -5,9 +5,18 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pongbot.controller.model.BuiltInPresets
+import com.pongbot.controller.model.BuiltInTargets
 import com.pongbot.controller.model.DrillPreset
+import com.pongbot.controller.model.Landing
 import com.pongbot.controller.model.PresetStore
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.SpinChoice
+import com.pongbot.controller.model.Table
+import com.pongbot.controller.model.TablePoint
+import com.pongbot.controller.model.Target
+import com.pongbot.controller.model.TargetPreset
+import com.pongbot.controller.model.TargetProgram
+import com.pongbot.controller.model.TestBall
 import com.pongbot.controller.robot.Axis
 import com.pongbot.controller.robot.BluetoothAccess
 import com.pongbot.controller.robot.Commands
@@ -18,12 +27,18 @@ import com.pongbot.controller.robot.ProgramSpec
 import com.pongbot.controller.robot.ReplyParser
 import com.pongbot.controller.robot.RobotEvent
 import com.pongbot.controller.robot.RobotLink
+import com.pongbot.controller.robot.ShotCommand
 import com.pongbot.controller.robot.Side
 import com.pongbot.controller.robot.Wheel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +47,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 class PongbotViewModel(application: Application) : AndroidViewModel(application), PongbotActions {
@@ -47,6 +64,9 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             link = LinkState(lastDevice = store.lastDevice()),
             drillPresets = BuiltInPresets.drills + store.loadDrills(),
             shotPresets = BuiltInPresets.shots + store.loadShots(),
+            targets = store.loadTargets() ?: BuiltInTargets.programs.first().program,
+            targetPresets = BuiltInTargets.programs + store.loadTargetPresets(),
+            calibration = store.loadCalibration(),
         ),
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
@@ -56,9 +76,14 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     /** Short messages for a snackbar. */
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    /** Every reply the robot sends, for commands that wait for theirs. */
+    private val events = MutableSharedFlow<RobotEvent>(extraBufferCapacity = 64)
+
     private var link: RobotLink? = null
     private var linkJob: Job? = null
     private var spinUpJob: Job? = null
+    private var uploadJob: Job? = null
+    private var refreshJob: Job? = null
     private var nextLogId = 0L
     private val throttledJobs = mutableMapOf<String, Job>()
     private val lastThrottledSend = mutableMapOf<String, Long>()
@@ -126,7 +151,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun disconnect() {
         closeLink()
-        _state.update { it.copy(link = LinkState(lastDevice = it.link.lastDevice), spinningUp = false) }
+        _state.update { it.copy(link = LinkState(lastDevice = it.link.lastDevice), spinningUp = false, upload = null, test = null) }
     }
 
     private suspend fun runLink(opened: RobotLink) {
@@ -156,7 +181,11 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         link = null
         which.close()
         spinUpJob?.cancel()
-        _state.update { it.copy(link = it.link.copy(status = LinkStatus.DISCONNECTED, error = reason), spinningUp = false) }
+        uploadJob?.cancel()
+        refreshJob?.cancel()
+        _state.update {
+            it.copy(link = it.link.copy(status = LinkStatus.DISCONNECTED, error = reason), spinningUp = false, upload = null, test = null)
+        }
         log(LogKind.ERROR, reason)
         message(reason)
     }
@@ -167,6 +196,8 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         linkJob?.cancel()
         linkJob = null
         spinUpJob?.cancel()
+        uploadJob?.cancel()
+        refreshJob?.cancel()
         throttledJobs.values.forEach { it.cancel() }
         throttledJobs.clear()
         if (current != null) {
@@ -178,9 +209,18 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     private fun onLine(line: String) {
         log(LogKind.RECEIVED, line)
         val event = parser.parse(line) ?: return
+        val wasShotProgram = _state.value.robot.run.isShotProgram
         _state.update { it.copy(robot = RobotReducer.reduce(it.robot, event)) }
+        events.tryEmit(event)
         when (event) {
-            is RobotEvent.Rejected -> message(event.message)
+            // While a program is being sent, the sending reports what went wrong
+            is RobotEvent.Rejected -> if (uploadJob?.isActive != true) message(event.message)
+            is RobotEvent.ShotBall -> onTestBallFired()
+            RobotEvent.ProgramStopped, RobotEvent.OutOfBalls -> {
+                val test = _state.value.test
+                if (test != null && test.phase != TestPhase.MARKING) _state.update { it.copy(test = null) }
+                if (wasShotProgram) refreshAfterProgram()
+            }
             is RobotEvent.Saved -> message("Settings saved on the robot")
             is RobotEvent.Restarted -> {
                 message("The robot restarted")
@@ -192,7 +232,294 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     // endregion
 
-    // region Drill
+    // region Targets
+
+    override fun setDrillMode(mode: DrillMode) = _state.update { it.copy(drillMode = mode) }
+
+    override fun addTarget(point: TablePoint) {
+        val current = _state.value
+        if (current.targets.targets.size >= TargetProgram.MAX_TARGETS) {
+            message("A program can have up to ${TargetProgram.MAX_TARGETS} targets")
+            return
+        }
+        val target = Target(current.targets.nextId(), place(point, current.snapToGrid), current.selected?.spin ?: current.newTargetSpin)
+        updateTargets { it.copy(targets = it.targets + target) }
+        _state.update { it.copy(selectedTarget = target.id) }
+    }
+
+    override fun selectTarget(id: Long?) = _state.update { it.copy(selectedTarget = id) }
+
+    override fun moveTarget(id: Long, point: TablePoint, finished: Boolean) {
+        val placed = if (finished) place(point, _state.value.snapToGrid) else Table.clampTarget(point)
+        updateTargets(save = finished) { program -> program.update(id) { it.copy(point = placed) } }
+    }
+
+    override fun setTargetSpin(id: Long, spin: ShotPreset) {
+        val choice = SpinChoice.of(spin)
+        updateTargets { program -> program.update(id) { it.copy(spin = choice) } }
+        _state.update { it.copy(newTargetSpin = choice) }
+    }
+
+    override fun setTargetBalls(id: Long, balls: Int) =
+        updateTargets { program -> program.update(id) { it.copy(balls = balls.coerceIn(1, Target.MAX_BALLS)) } }
+
+    override fun reorderTarget(id: Long, delta: Int) = updateTargets { program ->
+        val from = program.targets.indexOfFirst { it.id == id }
+        val to = from + delta
+        if (from < 0 || to !in program.targets.indices) {
+            program
+        } else {
+            program.copy(targets = program.targets.toMutableList().apply { add(to, removeAt(from)) })
+        }
+    }
+
+    override fun deleteTarget(id: Long) {
+        updateTargets { program -> program.copy(targets = program.targets.filterNot { it.id == id }) }
+        _state.update { if (it.selectedTarget == id) it.copy(selectedTarget = null) else it }
+    }
+
+    override fun clearTargets() {
+        updateTargets { it.copy(targets = emptyList()) }
+        _state.update { it.copy(selectedTarget = null) }
+    }
+
+    override fun setSnapToGrid(enabled: Boolean) = _state.update { it.copy(snapToGrid = enabled) }
+
+    override fun setTargetSecondsPerBall(seconds: Double) {
+        val rounded = ((seconds * 10).roundToInt() / 10.0).coerceIn(MIN_SECONDS_PER_BALL, Commands.MAX_SECONDS_PER_BALL)
+        updateTargets { it.copy(secondsPerBall = rounded) }
+        val current = _state.value
+        // Same targets with a new rate: the robot changes the rate without starting over
+        if (current.robot.run.isShotProgram && current.test == null && current.upload == null && !current.targetsChangedWhileRunning) {
+            sendThrottled("shotRate", Commands.runShotProgram(rounded), 400)
+        }
+    }
+
+    override fun startTargets() {
+        val current = _state.value
+        if (!readyForShots(current)) return
+        if (current.targets.targets.isEmpty()) {
+            message("Tap the table to add a target first")
+            return
+        }
+        launchUpload(current.shotCommands(), current.targets.secondsPerBall)
+    }
+
+    override fun applyTargetChanges() = startTargets()
+
+    override fun stopProgram() {
+        val sending = uploadJob?.isActive == true
+        uploadJob?.cancel()
+        spinUpJob?.cancel()
+        _state.update { it.copy(spinningUp = false, upload = null, test = it.test?.takeIf { t -> t.phase == TestPhase.MARKING }) }
+        // Both stop any program on firmware 3.6.0; p0 also works on older firmware
+        send(if (sending || _state.value.robot.run.isShotProgram) Commands.STOP_SHOT_PROGRAM else Commands.STOP_PROGRAM)
+    }
+
+    override fun loadTargetPreset(preset: TargetPreset) {
+        updateTargets { preset.program }
+        _state.update { it.copy(selectedTarget = null) }
+    }
+
+    override fun saveTargetPreset(name: String) {
+        val clean = name.trim().ifEmpty { return }
+        val preset = TargetPreset(clean, _state.value.targets)
+        _state.update { st -> st.copy(targetPresets = st.targetPresets.filterNot { !it.builtIn && it.name == clean } + preset) }
+        store.saveTargetPresets(_state.value.targetPresets)
+        message("Saved \"$clean\"")
+    }
+
+    override fun deleteTargetPreset(preset: TargetPreset) {
+        if (preset.builtIn) return
+        _state.update { st -> st.copy(targetPresets = st.targetPresets - preset) }
+        store.saveTargetPresets(_state.value.targetPresets)
+    }
+
+    private fun place(point: TablePoint, snap: Boolean): TablePoint = Table.clampTarget(if (snap) Table.snap(point) else point)
+
+    private fun updateTargets(save: Boolean = true, change: (TargetProgram) -> TargetProgram) {
+        _state.update { it.copy(targets = change(it.targets)) }
+        if (save) store.saveTargets(_state.value.targets)
+    }
+
+    private fun readyForShots(current: UiState): Boolean {
+        when {
+            link == null -> message("Connect to the robot first")
+            !current.robot.status.supportsShotPrograms ->
+                message("Targets need firmware 3.6.0 or newer. Upload the new firmware to the robot.")
+            current.upload != null -> Unit // Already sending
+            else -> return true
+        }
+        return false
+    }
+
+    // endregion
+
+    // region Test balls
+
+    override fun testTarget(id: Long) {
+        val current = _state.value
+        val target = current.targets.target(id) ?: return
+        if (!readyForShots(current)) return
+        val aim = current.aimModel.aim(target.point, target.spin, current.robot.stepMode)
+        val shot = ShotCommand(aim.panSteps, aim.tiltSteps, target.spin.top, target.spin.bottom, balls = 1)
+        _state.update {
+            it.copy(
+                selectedTarget = id,
+                test = TestState(id, target.point, target.spin, aim.panDeg, aim.tiltDeg, TestPhase.SENDING),
+            )
+        }
+        launchUpload(
+            listOf(shot),
+            TEST_SECONDS_PER_BALL,
+            onSent = { _state.update { st -> if (st.test?.phase == TestPhase.SENDING) st.copy(test = st.test.copy(phase = TestPhase.FIRING)) else st } },
+            onFailed = { _state.update { it.copy(test = null) } },
+        )
+    }
+
+    /** The test ball is out: stop before the next one and ask where it landed. */
+    private fun onTestBallFired() {
+        val test = _state.value.test ?: return
+        if (test.phase == TestPhase.MARKING) return
+        send(Commands.STOP_SHOT_PROGRAM)
+        _state.update { it.copy(test = it.test?.copy(phase = TestPhase.MARKING)) }
+    }
+
+    override fun markLanding(point: TablePoint) = recordTest(Landing.Spot(Table.clampMark(point)))
+
+    override fun markNet() = recordTest(Landing.Net)
+
+    override fun markLong() = recordTest(Landing.Long)
+
+    override fun cancelTest() {
+        val test = _state.value.test ?: return
+        if (test.phase != TestPhase.MARKING) {
+            uploadJob?.cancel()
+            send(Commands.STOP_SHOT_PROGRAM)
+        }
+        _state.update { it.copy(test = null, upload = null) }
+    }
+
+    override fun undoLastTest() {
+        val calibration = _state.value.calibration
+        if (calibration.tests.isEmpty()) return
+        saveCalibration(calibration.copy(tests = calibration.tests.dropLast(1)))
+        message("Removed the last test ball")
+    }
+
+    override fun resetCalibration() {
+        saveCalibration(_state.value.calibration.copy(tests = emptyList()))
+        message("Aim reset to the tested shots")
+    }
+
+    override fun setBehindEndLine(metres: Double) =
+        saveCalibration(_state.value.calibration.copy(behindEndLine = ((metres * 100).roundToInt() / 100.0).coerceIn(0.0, MAX_BEHIND_END_LINE)))
+
+    private fun recordTest(landing: Landing) {
+        val current = _state.value
+        val test = current.test ?: return
+        if (test.phase != TestPhase.MARKING) return
+        _state.update { it.copy(test = null) }
+        saveCalibration(current.calibration.plus(TestBall(test.spin.wheels, test.panDeg, test.tiltDeg, landing, test.point)))
+        message(describeLanding(test.point, landing))
+    }
+
+    private fun saveCalibration(calibration: com.pongbot.controller.model.Calibration) {
+        _state.update { it.copy(calibration = calibration) }
+        store.saveCalibration(calibration)
+    }
+
+    private fun describeLanding(aimedAt: TablePoint, landing: Landing): String = when (landing) {
+        Landing.Net -> "Into the net: balls with this spin will fly higher"
+        Landing.Long -> "Too long: balls with this spin will fly lower"
+        is Landing.Spot -> {
+            val deep = ((landing.point.depth - aimedAt.depth) * 100).roundToInt()
+            val side = ((landing.point.lateral - aimedAt.lateral) * 100).roundToInt()
+            val parts = buildList {
+                if (abs(deep) >= ON_TARGET_CM) add("${abs(deep)} cm ${if (deep > 0) "long" else "short"}")
+                if (abs(side) >= ON_TARGET_CM) add("${abs(side)} cm ${if (side > 0) "right" else "left"}")
+            }
+            if (parts.isEmpty()) "On target. Aim confirmed" else "Landed ${parts.joinToString(", ")}. Aim corrected"
+        }
+    }
+
+    // endregion
+
+    // region Sending programs
+
+    private class ProgramRefused(message: String) : Exception(message)
+
+    /** Sends a shot program and starts it, one command at a time, each after the robot has answered the last. */
+    private fun launchUpload(
+        shots: List<ShotCommand>,
+        secondsPerBall: Double,
+        onSent: () -> Unit = {},
+        onFailed: () -> Unit = {},
+    ) {
+        uploadJob?.cancel()
+        spinUpJob?.cancel()
+        refreshJob?.cancel()
+        val total = shots.size + 2
+        _state.update { it.copy(spinningUp = false, upload = UploadState(0, total)) }
+        uploadJob = viewModelScope.launch {
+            try {
+                request(Commands.NEW_SHOT_PROGRAM) { it as? RobotEvent.ShotProgramCleared }
+                shots.forEachIndexed { i, shot ->
+                    _state.update { it.copy(upload = UploadState(i + 1, total)) }
+                    val added = request(Commands.addShot(shot)) { it as? RobotEvent.ShotAdded }
+                    if (added.index != i + 1 || added.shot != shot) throw ProgramRefused("The robot got shot ${i + 1} wrong. Try again.")
+                }
+                _state.update { it.copy(upload = UploadState(total - 1, total)) }
+                request(Commands.runShotProgram(secondsPerBall)) { it as? RobotEvent.ShotProgramStarted }
+                _state.update { it.copy(upload = null) }
+                onSent()
+            } catch (e: ProgramRefused) {
+                _state.update { it.copy(upload = null) }
+                message(e.message ?: "Couldn't send the program")
+                onFailed()
+            }
+        }
+    }
+
+    /** Sends [command] and waits for the reply [match] picks out, or a refusal. */
+    private suspend fun <T : RobotEvent> request(command: String, match: (RobotEvent) -> T?): T {
+        val reply = coroutineScope {
+            // Listen before sending, so a quick reply isn't missed
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(REPLY_TIMEOUT_MS) {
+                    events.mapNotNull { event -> if (event is RobotEvent.Rejected) event else match(event) }.first()
+                }
+            }
+            if (!send(command)) {
+                waiting.cancel()
+                throw ProgramRefused("Connect to the robot first")
+            }
+            waiting.await()
+        }
+        @Suppress("UNCHECKED_CAST")
+        return when (reply) {
+            null -> throw ProgramRefused("The robot didn't answer \"$command\". Check the connection and try again.")
+            is RobotEvent.Rejected -> throw ProgramRefused("The robot refused \"$command\": ${reply.message}")
+            else -> reply as T
+        }
+    }
+
+    /**
+     * After a shot program, the robot may already have turned to the next shot. Its status report says where pan, tilt
+     * and the wheels really are, so the app's own moves count from the right place.
+     */
+    private fun refreshAfterProgram() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            delay(REFRESH_AFTER_PROGRAM_MS)
+            val current = _state.value
+            if (link != null && !current.robot.run.isRunning && current.upload == null) send(Commands.STATUS)
+        }
+    }
+
+    // endregion
+
+    // region Drill: zones
 
     override fun setCount(side: Side, count: Int) = updateDrill { it.withCount(side, count.coerceIn(0, 9)) }
 
@@ -221,6 +548,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         spinUpJob?.cancel()
+        uploadJob?.cancel()
         val shot = current.shotPresets.firstOrNull { it.name == current.drillShot }
         if (shot == null) {
             send(Commands.ballProgram(current.drill))
@@ -241,11 +569,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    override fun stopDrill() {
-        spinUpJob?.cancel()
-        _state.update { it.copy(spinningUp = false) }
-        send(Commands.STOP_PROGRAM)
-    }
+    override fun stopDrill() = stopProgram()
 
     override fun applyDrillChanges() {
         val drill = _state.value.drill
@@ -472,5 +796,10 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         const val SPIN_UP_MS = 1500L
         const val MIN_SECONDS_PER_BALL = 0.3
         const val MAX_LOG_LINES = 400
+        const val REPLY_TIMEOUT_MS = 3000L
+        const val REFRESH_AFTER_PROGRAM_MS = 1500L
+        const val TEST_SECONDS_PER_BALL = 3.0
+        const val ON_TARGET_CM = 4
+        const val MAX_BEHIND_END_LINE = 1.5
     }
 }

@@ -35,7 +35,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -56,10 +60,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pongbot.controller.model.DrillPreset
 import com.pongbot.controller.model.SpinKind
+import com.pongbot.controller.model.Table
 import com.pongbot.controller.robot.FeedingMode
 import com.pongbot.controller.robot.Geometry
 import com.pongbot.controller.robot.Side
+import com.pongbot.controller.ui.DrillMode
 import com.pongbot.controller.ui.PongbotActions
+import com.pongbot.controller.ui.TestPhase
 import com.pongbot.controller.ui.UiState
 import com.pongbot.controller.ui.components.CountStepper
 import com.pongbot.controller.ui.components.InfoRow
@@ -86,12 +93,54 @@ fun DrillScreen(state: UiState, actions: PongbotActions, padding: PaddingValues,
                 .padding(top = 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            TableCard(state, actions)
-            RhythmCard(state, actions)
-            ShotChoiceCard(state, actions)
-            DrillPresetsCard(state, actions)
+            ModeSwitch(state.drillMode, actions::setDrillMode)
+            when (state.drillMode) {
+                DrillMode.TARGETS -> TargetsContent(state, actions)
+                DrillMode.ZONES -> {
+                    TableCard(state, actions)
+                    RhythmCard(
+                        seconds = state.drill.secondsPerBall,
+                        turningMs = state.robot.run.turningMs?.toDouble() ?: Geometry.turningMs(state.robot.turretSpeed),
+                        onChange = actions::setSecondsPerBall,
+                    )
+                    ShotChoiceCard(state, actions)
+                    DrillPresetsCard(state, actions)
+                }
+            }
         }
         RunBar(state, actions, onConnect, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/** Targets anywhere on the table (shot program) or the three zones (ball program). */
+@Composable
+private fun ModeSwitch(mode: DrillMode, onChange: (DrillMode) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        DrillMode.entries.forEachIndexed { index, item ->
+            SegmentedButton(
+                selected = mode == item,
+                onClick = { onChange(item) },
+                shape = SegmentedButtonDefaults.itemShape(index, DrillMode.entries.size),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = Pong.Orange.copy(alpha = 0.22f),
+                    activeContentColor = Pong.OrangeSoft,
+                    activeBorderColor = Pong.Orange.copy(alpha = 0.6f),
+                    inactiveContainerColor = Pong.Card,
+                    inactiveContentColor = Pong.TextMuted,
+                    inactiveBorderColor = Pong.Outline,
+                ),
+                icon = {},
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(item.label, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        if (item == DrillMode.TARGETS) "Anywhere, any spin" else "Left, center, right",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (mode == item) Pong.OrangeSoft.copy(alpha = 0.8f) else Pong.TextMuted.copy(alpha = 0.8f),
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -171,9 +220,7 @@ private fun SideBall(side: Side) {
 }
 
 @Composable
-private fun RhythmCard(state: UiState, actions: PongbotActions) {
-    val seconds = state.drill.secondsPerBall
-    val turningMs = state.robot.run.turningMs?.toDouble() ?: Geometry.turningMs(state.robot.turretSpeed)
+fun RhythmCard(seconds: Double, turningMs: Double, onChange: (Double) -> Unit) {
     val stopMs = Geometry.stopMs(seconds, turningMs)
     SectionCard(title = "Rhythm", subtitle = "How often a ball comes out", icon = PongIcons.Speed) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -193,7 +240,7 @@ private fun RhythmCard(state: UiState, actions: PongbotActions) {
         }
         Slider(
             value = seconds.toFloat().coerceIn(SLIDER_MIN, SLIDER_MAX),
-            onValueChange = { actions.setSecondsPerBall(it.toDouble()) },
+            onValueChange = { onChange(it.toDouble()) },
             valueRange = SLIDER_MIN..SLIDER_MAX,
             colors = SliderDefaults.colors(thumbColor = Pong.Orange, activeTrackColor = Pong.Orange, inactiveTrackColor = Pong.CardHighest),
         )
@@ -201,7 +248,7 @@ private fun RhythmCard(state: UiState, actions: PongbotActions) {
             RHYTHMS.forEach { (label, value) ->
                 FilterChip(
                     selected = kotlin.math.abs(seconds - value) < 0.05,
-                    onClick = { actions.setSecondsPerBall(value) },
+                    onClick = { onChange(value) },
                     label = { Text(label) },
                     colors = pongChipColors(),
                 )
@@ -372,7 +419,8 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (S
 /** Start / stop, with what the robot is doing right now. */
 @Composable
 private fun RunBar(state: UiState, actions: PongbotActions, onConnect: () -> Unit, modifier: Modifier = Modifier) {
-    val run = state.robot.run
+    val phase = runPhase(state)
+    val targets = state.drillMode == DrillMode.TARGETS
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         shape = RoundedCornerShape(28.dp),
@@ -380,64 +428,32 @@ private fun RunBar(state: UiState, actions: PongbotActions, onConnect: () -> Uni
         shadowElevation = 12.dp,
     ) {
         Row(Modifier.padding(start = 20.dp, end = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            AnimatedContent(targetState = runPhase(state), label = "runBar", modifier = Modifier.weight(1f)) { phase ->
+            AnimatedContent(targetState = phase, label = "runBar", modifier = Modifier.weight(1f)) { shown ->
                 Column {
-                    when (phase) {
-                        RunPhase.NOT_CONNECTED -> {
-                            Text("Not connected", style = MaterialTheme.typography.titleMedium)
-                            Text("Connect to the robot, or try the demo", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                    val (title, detail) = runText(state, shown)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        runDot(shown)?.let { color ->
+                            StatusDot(color, pulsing = true)
+                            Spacer(Modifier.width(8.dp))
                         }
-                        RunPhase.READY -> {
-                            Text("Ready", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "${state.drill.left} · ${state.drill.center} · ${state.drill.right}  every ${formatSeconds(state.drill.secondsPerBall)}" +
-                                    (state.drillShot?.let { "  ·  $it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Pong.TextMuted,
-                            )
-                        }
-                        RunPhase.SPINNING_UP -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(Pong.Amber, pulsing = true)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Spinning up the wheels", style = MaterialTheme.typography.titleMedium)
-                            }
-                            Text("The drill starts in a moment", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
-                        }
-                        RunPhase.PROGRAM -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(Pong.Green, pulsing = true)
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    if (run.balls == 0) "Starting" else "${run.balls} ${if (run.balls == 1) "ball" else "balls"}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                )
-                            }
-                            Text(programDetail(state), style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted, maxLines = 1)
-                        }
-                        RunPhase.FEEDING -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StatusDot(Pong.Green, pulsing = true)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Feeding at one spot · ${run.balls}", style = MaterialTheme.typography.titleMedium)
-                            }
-                            Text("Started from the Aim tab", style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
-                        }
+                        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (state.drillChangedWhileRunning) {
-                TextButton(onClick = actions::applyDrillChanges) {
+            val apply = if (targets) state.targetsChangedWhileRunning else state.drillChangedWhileRunning
+            if (apply) {
+                TextButton(onClick = if (targets) actions::applyTargetChanges else actions::applyDrillChanges) {
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Apply")
                 }
             }
-            when (runPhase(state)) {
+            when (phase) {
                 RunPhase.NOT_CONNECTED -> Button(onClick = onConnect) { Text("Connect") }
                 RunPhase.READY -> Button(
-                    onClick = actions::startDrill,
-                    enabled = state.drill.total > 0,
+                    onClick = if (targets) actions::startTargets else actions::startDrill,
+                    enabled = if (targets) state.targets.targets.isNotEmpty() else state.drill.total > 0,
                     colors = ButtonDefaults.buttonColors(containerColor = Pong.Orange),
                     contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
                 ) {
@@ -445,7 +461,10 @@ private fun RunBar(state: UiState, actions: PongbotActions, onConnect: () -> Uni
                     Spacer(Modifier.width(6.dp))
                     Text("Start")
                 }
-                RunPhase.SPINNING_UP, RunPhase.PROGRAM -> StopButton(actions::stopDrill)
+                RunPhase.TESTING, RunPhase.MARKING -> OutlinedButton(onClick = actions::cancelTest) {
+                    Text(if (phase == RunPhase.MARKING) "Skip" else "Cancel")
+                }
+                RunPhase.SENDING, RunPhase.SPINNING_UP, RunPhase.PROGRAM, RunPhase.SHOTS -> StopButton(actions::stopProgram)
                 RunPhase.FEEDING -> StopButton(actions::stopFeeding)
             }
         }
@@ -465,15 +484,53 @@ private fun StopButton(onClick: () -> Unit) {
     }
 }
 
-private enum class RunPhase { NOT_CONNECTED, READY, SPINNING_UP, PROGRAM, FEEDING }
+private enum class RunPhase { NOT_CONNECTED, READY, SENDING, TESTING, MARKING, SPINNING_UP, PROGRAM, SHOTS, FEEDING }
 
 private fun runPhase(state: UiState): RunPhase = when {
     !state.connected -> RunPhase.NOT_CONNECTED
+    state.test?.phase == TestPhase.MARKING -> RunPhase.MARKING
+    state.test != null -> RunPhase.TESTING
+    state.upload != null -> RunPhase.SENDING
     state.spinningUp -> RunPhase.SPINNING_UP
+    state.robot.run.isShotProgram -> RunPhase.SHOTS
     state.robot.run.mode == FeedingMode.PROGRAM -> RunPhase.PROGRAM
     state.robot.run.mode == FeedingMode.AT_POSITION -> RunPhase.FEEDING
     else -> RunPhase.READY
 }
+
+private fun runDot(phase: RunPhase): Color? = when (phase) {
+    RunPhase.SENDING, RunPhase.TESTING, RunPhase.SPINNING_UP -> Pong.Amber
+    RunPhase.MARKING -> Pong.Amber
+    RunPhase.PROGRAM, RunPhase.SHOTS, RunPhase.FEEDING -> Pong.Green
+    RunPhase.NOT_CONNECTED, RunPhase.READY -> null
+}
+
+private fun runText(state: UiState, phase: RunPhase): Pair<String, String> {
+    val run = state.robot.run
+    return when (phase) {
+        RunPhase.NOT_CONNECTED -> "Not connected" to "Connect to the robot, or try the demo"
+        RunPhase.READY -> if (state.drillMode == DrillMode.TARGETS) {
+            val program = state.targets
+            if (program.targets.isEmpty()) {
+                "Ready" to "Tap the table to add targets"
+            } else {
+                "Ready" to "${program.targets.size} targets · ${program.ballsPerRound} balls  every ${formatSeconds(program.secondsPerBall)}"
+            }
+        } else {
+            "Ready" to "${state.drill.left} · ${state.drill.center} · ${state.drill.right}  every ${formatSeconds(state.drill.secondsPerBall)}" +
+                (state.drillShot?.let { "  ·  $it" } ?: "")
+        }
+        RunPhase.SENDING -> "Sending the program" to state.upload.let { "Step ${(it?.sent ?: 0) + 1} of ${it?.total ?: 1}" }
+        RunPhase.TESTING -> "Test ball" to "Aiming, then firing one ball"
+        RunPhase.MARKING -> "Where did it land?" to "Tap the spot on the table"
+        RunPhase.SPINNING_UP -> "Spinning up the wheels" to "The drill starts in a moment"
+        RunPhase.PROGRAM -> (if (run.balls == 0) "Starting" else ballCount(run.balls)) to programDetail(state)
+        RunPhase.SHOTS -> (if (run.balls == 0) "Aiming at target 1" else ballCount(run.balls)) to shotDetail(state)
+        RunPhase.FEEDING -> "Feeding at one spot · ${run.balls}" to "Started from the Aim tab"
+    }
+}
+
+private fun ballCount(balls: Int) = "$balls ${if (balls == 1) "ball" else "balls"}"
 
 private fun programDetail(state: UiState): String {
     val run = state.robot.run
@@ -485,6 +542,13 @@ private fun programDetail(state: UiState): String {
     } else {
         "${side.label} ${run.sideBall}/${run.sideTotal}$stop"
     }
+}
+
+private fun shotDetail(state: UiState): String {
+    val run = state.robot.run
+    val shot = run.shot ?: return "Aiming at the first target"
+    val name = state.targets.targets.getOrNull(shot - 1)?.let { " · ${Table.name(it.point)}" } ?: ""
+    return if (run.balls == 0) "Target $shot$name" else "Target $shot$name · ball ${run.sideBall}/${run.sideTotal}"
 }
 
 private const val SLIDER_MIN = 0.4f

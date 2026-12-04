@@ -100,6 +100,108 @@ class PresetStore(context: Context) {
         }
     }
 
+    fun loadTargetPresets(): List<TargetPreset> = readArray(KEY_TARGET_PRESETS) { o ->
+        TargetPreset(o.getString("name"), readTargetProgram(o.getJSONObject("program")))
+    }
+
+    fun saveTargetPresets(presets: List<TargetPreset>) = writeArray(KEY_TARGET_PRESETS, presets.filterNot { it.builtIn }) { p ->
+        JSONObject().put("name", p.name).put("program", writeTargetProgram(p.program))
+    }
+
+    /** The targets on the Drill tab, kept between visits. */
+    fun loadTargets(): TargetProgram? = try {
+        prefs.getString(KEY_TARGETS, null)?.let { readTargetProgram(JSONObject(it)) }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun saveTargets(program: TargetProgram) {
+        prefs.edit().putString(KEY_TARGETS, writeTargetProgram(program).toString()).apply()
+    }
+
+    fun loadCalibration(): Calibration = try {
+        prefs.getString(KEY_CALIBRATION, null)?.let { text ->
+            val o = JSONObject(text)
+            val tests = o.getJSONArray("tests")
+            Calibration(
+                behindEndLine = o.optDouble("behind", Calibration.DEFAULT_BEHIND_END_LINE),
+                tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it)) },
+            )
+        } ?: Calibration()
+    } catch (e: Exception) {
+        Calibration()
+    }
+
+    fun saveCalibration(calibration: Calibration) {
+        val tests = JSONArray()
+        calibration.tests.forEach { tests.put(writeTest(it)) }
+        val o = JSONObject().put("behind", calibration.behindEndLine).put("tests", tests)
+        prefs.edit().putString(KEY_CALIBRATION, o.toString()).apply()
+    }
+
+    private fun readTargetProgram(o: JSONObject): TargetProgram {
+        val array = o.getJSONArray("targets")
+        val targets = (0 until array.length()).map { i ->
+            val t = array.getJSONObject(i)
+            val spin = t.getJSONObject("spin")
+            Target(
+                id = t.getLong("id"),
+                point = TablePoint(t.getDouble("depth"), t.getDouble("lateral")),
+                spin = SpinChoice(
+                    spin.getString("name"),
+                    spin.getInt("top"),
+                    spin.getInt("bottom"),
+                    if (spin.has("tilt")) spin.getInt("tilt") else null,
+                ),
+                balls = t.getInt("balls").coerceIn(1, Target.MAX_BALLS),
+            )
+        }
+        return TargetProgram(targets.take(TargetProgram.MAX_TARGETS), o.getDouble("seconds"))
+    }
+
+    private fun writeTargetProgram(program: TargetProgram): JSONObject {
+        val array = JSONArray()
+        program.targets.forEach { t ->
+            val spin = JSONObject().put("name", t.spin.name).put("top", t.spin.top).put("bottom", t.spin.bottom)
+            if (t.spin.tilt != null) spin.put("tilt", t.spin.tilt)
+            array.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("depth", t.point.depth)
+                    .put("lateral", t.point.lateral)
+                    .put("balls", t.balls)
+                    .put("spin", spin),
+            )
+        }
+        return JSONObject().put("seconds", program.secondsPerBall).put("targets", array)
+    }
+
+    private fun readTest(o: JSONObject): TestBall? {
+        val landing = when (o.getString("landing")) {
+            "spot" -> Landing.Spot(TablePoint(o.getDouble("depth"), o.getDouble("lateral")))
+            "net" -> Landing.Net
+            "long" -> Landing.Long
+            else -> return null
+        }
+        val aimedAt = if (o.has("aimDepth")) TablePoint(o.getDouble("aimDepth"), o.getDouble("aimLateral")) else null
+        return TestBall(Wheels(o.getInt("top"), o.getInt("bottom")), o.getDouble("pan"), o.getDouble("tilt"), landing, aimedAt)
+    }
+
+    private fun writeTest(test: TestBall): JSONObject {
+        val o = JSONObject()
+            .put("top", test.wheels.top)
+            .put("bottom", test.wheels.bottom)
+            .put("pan", test.panDeg)
+            .put("tilt", test.tiltDeg)
+        when (val landing = test.landing) {
+            is Landing.Spot -> o.put("landing", "spot").put("depth", landing.point.depth).put("lateral", landing.point.lateral)
+            Landing.Net -> o.put("landing", "net")
+            Landing.Long -> o.put("landing", "long")
+        }
+        test.aimedAt?.let { o.put("aimDepth", it.depth).put("aimLateral", it.lateral) }
+        return o
+    }
+
     fun lastDevice(): PairedDevice? {
         val address = prefs.getString(KEY_DEVICE_ADDRESS, null) ?: return null
         return PairedDevice(prefs.getString(KEY_DEVICE_NAME, null) ?: address, address)
@@ -125,6 +227,9 @@ class PresetStore(context: Context) {
     private companion object {
         const val KEY_DRILLS = "drills"
         const val KEY_SHOTS = "shots"
+        const val KEY_TARGET_PRESETS = "target_programs"
+        const val KEY_TARGETS = "targets"
+        const val KEY_CALIBRATION = "calibration"
         const val KEY_DEVICE_ADDRESS = "device_address"
         const val KEY_DEVICE_NAME = "device_name"
     }
