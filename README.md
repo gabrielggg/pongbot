@@ -196,7 +196,7 @@ g0                       stop
 | Value | Meaning | Range |
 |---|---|---|
 | pan | Pan position in steps from home, the same way round as `p`. −400 is the ball program's left side | −3000 to 3000 |
-| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home | −3000 to 3000 |
+| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (level on pongbot). Never below home | 0 to 3000 |
 | top, bottom | Wheel speeds, as for `B` and `b` | −4095 to 4095 |
 | balls | Balls fired in a row at this shot | 1 to 9 |
 
@@ -229,7 +229,7 @@ Between two shots:
 
 So the first ball after a change of place or spin comes later than the time per ball. The balls within a shot keep the rhythm, and shots with the same wheel speeds don't wait for the wheels.
 
-- Positions are counted from home, in steps of the current step mode (1/8 by default). Send `h` with the robot aimed at the middle of the table, at the tilt you count from, before you run a program.
+- Positions are counted from home, in steps of the current step mode (1/8 by default). Pan's home should point at the middle of the table, and tilt's home is the gun's rest position (see [Tilt](#tilt-t)).
 - The wheels keep their last speeds when the program stops. Send `B0` and `b0` to stop them.
 - A `p` ball program replaces the shot list, and `a` after a `p` program starts a new list.
 - The list isn't saved: it's empty after every power-on.
@@ -262,7 +262,9 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 ### Tilt: `t`
 
-**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. On pongbot the gun rests pointing down when it's switched on (home), and `t500` makes it about level. No reply.
+**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. No reply.
+
+Tilt never goes below home. On pongbot, home is where the gun rests on its stop when the robot is switched on: 53° up from straight down, 37° below level. `t500` turns it those 37° to level. The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, make tilt's home that rest position: switch the robot on with the gun resting, and only use `h` with the gun back at rest.
 
 ### Home, drivers and step mode: `h`, `e`, `m`
 
@@ -341,7 +343,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.6.0
+Version: 3.6.1
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -498,7 +500,7 @@ The functions in `panTiltMount.cpp`, by section:
 
 **Pan, tilt and drivers**
 
-- `panMoveSteps(steps)` and `tiltMoveSteps(steps)`: relative moves, for the `p` and `t` commands.
+- `panMoveSteps(steps)` and `tiltMoveSteps(steps)`: relative moves, for the `p` and `t` commands. Tilt stops at home rather than going below it.
 - `setPanInverted()`, `setTiltInverted()` and `setSliderInverted()`: the `i`, `I` and `j` commands.
 - `toggleSteppersEnabled()`: the `e` command.
 - `panDegreesToSteps()`, `tiltDegreesToSteps()`, `panStepsToDegrees()`, `tiltStepsToDegrees()`, `sliderMillimetresToSteps()` and `sliderStepsToMillimetres()`: unit conversions.

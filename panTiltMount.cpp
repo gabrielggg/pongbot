@@ -261,8 +261,13 @@ static void panMoveSteps(long steps){
     stepper_pan.moveTo(stepper_pan.targetPosition() + steps);
 }
 
+//Tilt never goes below home: on pongbot home is where the gun rests on its stop at power-on, and pushing past the stop
+//would make the motor skip steps and lose its position. The robot counts tilt the other way round from 't', so
+//positions at or below 0 are at or above home.
 static void tiltMoveSteps(long steps){
-    stepper_tilt.moveTo(stepper_tilt.targetPosition() - steps); //Positive values turn the tilt motor backwards
+    long target = stepper_tilt.targetPosition() - steps; //Positive values turn the tilt motor backwards
+    if(target > 0) target = 0;
+    stepper_tilt.moveTo(target);
 }
 
 static void setPanInverted(bool invert){
@@ -1001,7 +1006,7 @@ static void handleAddShot(const char *value){
     long n[5];
     if(!parseNumberList(value, n, 5)
         || n[0] < -MAX_SHOT_POSITION || n[0] > MAX_SHOT_POSITION
-        || n[1] < -MAX_SHOT_POSITION || n[1] > MAX_SHOT_POSITION
+        || n[1] < 0 || n[1] > MAX_SHOT_POSITION //Tilt never below home, see tiltMoveSteps()
         || n[2] < -PWM_MAX || n[2] > PWM_MAX
         || n[3] < -PWM_MAX || n[3] > PWM_MAX
         || n[4] < 1 || n[4] > 9){

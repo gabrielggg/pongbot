@@ -80,7 +80,7 @@
 #define INSTRUCTION_DEBUG_STATUS 'R'
 #define INSTRUCTION_SAVE_TO_EEPROM 'U'
 #define INSTRUCTION_NEW_SHOT_PROGRAM 'n' //Clears the shot program (and stops a running program)
-#define INSTRUCTION_ADD_SHOT 'a' //a<pan>,<tilt>,<top>,<bottom>,<balls>: adds a shot, e.g. a-400,500,750,0,3 (pan and tilt in steps from home)
+#define INSTRUCTION_ADD_SHOT 'a' //a<pan>,<tilt>,<top>,<bottom>,<balls>: adds a shot, e.g. a-400,500,750,0,3 (pan and tilt in steps from home; tilt 0 or more)
 #define INSTRUCTION_RUN_SHOT_PROGRAM 'g' //g<seconds per ball> runs the shot program, e.g. g2; g0 stops
 #define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> feed balls at the current pan position, stopping the turret <pause ms> after each ball; x0 stops all feeding
 #define INSTRUCTION_BOTTOM_MOTOR_SPEED 'b' //Bottom launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
@@ -88,7 +88,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.6.0"
+#define VERSION_NUMBER "3.6.1"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
