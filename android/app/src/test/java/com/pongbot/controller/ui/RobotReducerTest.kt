@@ -1,6 +1,7 @@
 package com.pongbot.controller.ui
 
 import com.pongbot.controller.robot.FeedingMode
+import com.pongbot.controller.robot.Geometry
 import com.pongbot.controller.robot.ProgramSpec
 import com.pongbot.controller.robot.RobotEvent
 import com.pongbot.controller.robot.RobotStatus
@@ -120,7 +121,7 @@ class RobotReducerTest {
         assertEquals(400L, state.panSteps)
         // The robot counts tilt the opposite way to the 't' command
         assertEquals(500L, state.tiltSteps)
-        assertEquals(36.914, state.tiltDegrees, 0.01)
+        assertEquals(500 / Geometry.tiltStepsPerDegree(8), state.tiltDegrees, 0.01)
         assertEquals(750, state.wheel(Wheel.TOP))
         assertEquals(0, state.wheel(Wheel.BOTTOM))
     }

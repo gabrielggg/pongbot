@@ -36,7 +36,7 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.6.0", state.robot.status.firmwareVersion)
+        assertEquals("3.6.1", state.robot.status.firmwareVersion)
     }
 
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
@@ -136,6 +136,10 @@ class PongbotViewModelTest {
         // A save that names its ratio: 90° at 5/4 was t500 too
         val named = reload("""{"behind":0.1,"tiltGearRatio":1.25,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":90.0,"landing":"spot","depth":2.5,"lateral":0}]}""")
         assertEquals(500.0, named.tests.single().tilt8, 0.05)
+        // Saves from before the tilt was measured carry the old default (level at t500): today's t400 replaces it
+        assertEquals(400, reload("""{"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
+        // A t500 chosen in today's app stays
+        assertEquals(500, reload("""{"version":2,"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
         // Today's saves keep steps, and the tilt settings
         vm.setLevelTilt(480)
         vm.setRestAngle(40.0)

@@ -153,7 +153,8 @@ object BuiltInTargets {
             "Short, then long",
             program(
                 2.5,
-                Triple(at(Table.SHORT, 0.0), backspin, 1),
+                // As short as the tested backspin reaches before the net stops it (about 1.93 m)
+                Triple(at(1.95, 0.0), backspin, 1),
                 Triple(at(Table.LONG, Table.SIDE), topspin, 1),
                 Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
             ),

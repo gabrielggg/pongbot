@@ -88,8 +88,8 @@ object Commands {
     }
 
     fun addShot(shot: ShotCommand): String {
-        require(shot.pan in -MAX_SHOT_POSITION..MAX_SHOT_POSITION && shot.tilt in -MAX_SHOT_POSITION..MAX_SHOT_POSITION) {
-            "Pan and tilt must be within $MAX_SHOT_POSITION steps of home"
+        require(shot.pan in -MAX_SHOT_POSITION..MAX_SHOT_POSITION && shot.tilt in 0..MAX_SHOT_POSITION) {
+            "Pan within $MAX_SHOT_POSITION steps of home, tilt 0 to $MAX_SHOT_POSITION (never below home)"
         }
         require(shot.top in -PWM_MAX..PWM_MAX && shot.bottom in -PWM_MAX..PWM_MAX) { "Wheel speeds are -4095 to 4095" }
         require(shot.balls in 1..9) { "1 to 9 balls per shot" }

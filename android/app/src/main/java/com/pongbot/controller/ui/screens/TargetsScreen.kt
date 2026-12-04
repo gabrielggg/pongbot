@@ -131,8 +131,10 @@ private fun TargetTableCard(state: UiState, actions: PongbotActions) {
                 .filter { t -> t.aimedAt?.let { hypot(it.depth - picked.point.depth, it.lateral - picked.point.lateral) < SAME_SPOT_M } == true }
                 .takeLast(MAX_LANDINGS_SHOWN)
         }
+        val reach = picked?.let { state.aimModel.shortestDepth(it.spin, state.robot.stepMode) }
         TargetTable(
             program = state.targets,
+            shortestReach = reach,
             selectedId = state.selectedTarget,
             showGrid = state.snapToGrid,
             run = state.robot.run,
@@ -425,11 +427,21 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
                     }
                 }
                 HorizontalDivider(color = Pong.CardHighest)
-                MeasureRow("Behind its end line", "Where the ball leaves the robot") {
+                HorizontalDivider(color = Pong.CardHighest)
+                MeasureRow("Gun height", "Above the table") {
+                    CountStepper(
+                        value = (calibration.gunHeight * 100).roundToInt(),
+                        onChange = { actions.setGunHeight(it / 100.0) },
+                        range = 10..80,
+                        label = { "$it cm" },
+                    )
+                }
+                HorizontalDivider(color = Pong.CardHighest)
+                MeasureRow("Gun behind the end line", "Where the ball leaves the gun. Negative: over the table") {
                     CountStepper(
                         value = (calibration.behindEndLine * 100).roundToInt() / BEHIND_STEP_CM,
                         onChange = { actions.setBehindEndLine(it * BEHIND_STEP_CM / 100.0) },
-                        range = 0..(150 / BEHIND_STEP_CM),
+                        range = (-50 / BEHIND_STEP_CM)..(150 / BEHIND_STEP_CM),
                         label = { "${it * BEHIND_STEP_CM} cm" },
                     )
                 }

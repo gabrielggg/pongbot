@@ -128,8 +128,11 @@ class PresetStore(context: Context) {
             val oldStepsPerDegree = Geometry.STEPS_PER_REV * 8 * o.optDouble("tiltGearRatio", OLD_TILT_GEAR_RATIO) / 360.0
             Calibration(
                 behindEndLine = o.optDouble("behind", Calibration.DEFAULT_BEHIND_END_LINE),
+                gunHeight = o.optDouble("gunHeight", Calibration.DEFAULT_GUN_HEIGHT),
                 tilt = TiltGeometry(
-                    levelSteps = o.optInt("levelTilt", TiltGeometry.DEFAULT_LEVEL_STEPS),
+                    // Saves from before the tilt was measured carry the old default, t500, as if chosen
+                    levelSteps = o.optInt("levelTilt", TiltGeometry.DEFAULT_LEVEL_STEPS)
+                        .let { if (o.optInt("version", 1) < CALIBRATION_VERSION && it == OLD_DEFAULT_LEVEL) TiltGeometry.DEFAULT_LEVEL_STEPS else it },
                     restAngle = if (o.has("restAngle")) o.getDouble("restAngle") else null,
                 ),
                 tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it), oldStepsPerDegree) },
@@ -143,7 +146,9 @@ class PresetStore(context: Context) {
         val tests = JSONArray()
         calibration.tests.forEach { tests.put(writeTest(it)) }
         val o = JSONObject()
+            .put("version", CALIBRATION_VERSION)
             .put("behind", calibration.behindEndLine)
+            .put("gunHeight", calibration.gunHeight)
             .put("levelTilt", calibration.tilt.levelSteps)
             .put("tests", tests)
         calibration.tilt.restAngle?.let { o.put("restAngle", it) }
@@ -243,6 +248,8 @@ class PresetStore(context: Context) {
         const val KEY_TARGETS = "targets"
         const val KEY_CALIBRATION = "calibration"
         const val OLD_TILT_GEAR_RATIO = 64.0 / 21.0
+        const val OLD_DEFAULT_LEVEL = 500
+        const val CALIBRATION_VERSION = 2
         const val KEY_DEVICE_ADDRESS = "device_address"
         const val KEY_DEVICE_NAME = "device_name"
     }

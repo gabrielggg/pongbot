@@ -23,19 +23,25 @@ class CommandsTest {
     @Test
     fun shotPrograms() {
         assertEquals("a-400,500,750,0,2", Commands.addShot(ShotCommand(-400, 500, 750, 0, 2)))
-        assertEquals("a3000,-3000,-4095,4095,9", Commands.addShot(ShotCommand(3000, -3000, -4095, 4095, 9)))
+        assertEquals("a3000,3000,-4095,4095,9", Commands.addShot(ShotCommand(3000, 3000, -4095, 4095, 9)))
+        assertEquals("a-400,0,750,0,1", Commands.addShot(ShotCommand(-400, 0, 750, 0, 1)))
         assertEquals("g2", Commands.runShotProgram(2.0))
         assertEquals("g1.5", Commands.runShotProgram(1.5))
         assertEquals("g0.01", Commands.runShotProgram(0.01))
         assertEquals("n", Commands.NEW_SHOT_PROGRAM)
         assertEquals("g0", Commands.STOP_SHOT_PROGRAM)
         // The longest shot still fits the firmware's 32 characters
-        assertTrue(Commands.addShot(ShotCommand(-3000, -3000, -4095, -4095, 9)).length - 1 <= 32)
+        assertTrue(Commands.addShot(ShotCommand(-3000, 3000, -4095, -4095, 9)).length - 1 <= 32)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun shotOutOfReachIsRefused() {
         Commands.addShot(ShotCommand(3001, 0, 0, 0, 1))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun tiltBelowHomeIsRefused() {
+        Commands.addShot(ShotCommand(0, -1, 0, 0, 1))
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -237,7 +243,8 @@ class GeometryTest {
         assertEquals(1609.4, Geometry.stopMs(2.0, 390.6), 0.01)
         assertEquals(0.0, Geometry.stopMs(0.3, 390.6), 0.0)
         assertEquals(37.647, Geometry.panStepsPerDegree(8), 0.001)
-        assertEquals(13.545, Geometry.tiltStepsPerDegree(8), 0.001)
+        // Measured: t400 turns the gun 37°
+        assertEquals(400 / 37.0, Geometry.tiltStepsPerDegree(8), 1e-9)
         assertEquals(0.172, Geometry.turretTurnsPerSecond(100.0), 0.001)
     }
 }

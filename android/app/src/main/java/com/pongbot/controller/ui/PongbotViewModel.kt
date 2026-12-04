@@ -425,8 +425,13 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         saveCalibration(calibration.copy(tilt = calibration.tilt.copy(restAngle = angle)))
     }
 
-    override fun setBehindEndLine(metres: Double) =
-        saveCalibration(_state.value.calibration.copy(behindEndLine = ((metres * 100).roundToInt() / 100.0).coerceIn(0.0, MAX_BEHIND_END_LINE)))
+    override fun setBehindEndLine(metres: Double) = saveCalibration(
+        _state.value.calibration.copy(behindEndLine = ((metres * 100).roundToInt() / 100.0).coerceIn(MIN_BEHIND_END_LINE, MAX_BEHIND_END_LINE)),
+    )
+
+    override fun setGunHeight(metres: Double) = saveCalibration(
+        _state.value.calibration.copy(gunHeight = ((metres * 100).roundToInt() / 100.0).coerceIn(MIN_GUN_HEIGHT, MAX_GUN_HEIGHT)),
+    )
 
     private fun recordTest(landing: Landing) {
         val current = _state.value
@@ -718,11 +723,15 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         send(Commands.STOP_FEEDING)
     }
 
-    /** The firmware doesn't answer 't', so the app keeps count of the tilt itself. */
+    /**
+     * The firmware doesn't answer 't', so the app keeps count of the tilt itself. Never below home: the gun rests on a
+     * stop there, and the firmware stops at home too.
+     */
     private fun moveTiltBy(steps: Long) {
-        if (steps == 0L) return
-        if (send(Commands.tilt(steps.toInt()))) {
-            _state.update { it.copy(robot = it.robot.copy(tiltSteps = it.robot.tiltSteps + steps)) }
+        val move = maxOf(steps, -_state.value.robot.tiltSteps)
+        if (move == 0L) return
+        if (send(Commands.tilt(move.toInt()))) {
+            _state.update { it.copy(robot = it.robot.copy(tiltSteps = it.robot.tiltSteps + move)) }
         }
     }
 
@@ -765,7 +774,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         // Keep the app's tilt position right for typed commands too
         when (text[0]) {
             't' -> text.substring(1).trim().toLongOrNull()?.let { steps ->
-                _state.update { it.copy(robot = it.robot.copy(tiltSteps = it.robot.tiltSteps + steps)) }
+                _state.update { it.copy(robot = it.robot.copy(tiltSteps = maxOf(0L, it.robot.tiltSteps + steps))) }
             }
             'h' -> _state.update { it.copy(robot = it.robot.copy(panSteps = 0, tiltSteps = 0)) }
         }
@@ -820,6 +829,9 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         const val TEST_SECONDS_PER_BALL = 3.0
         const val ON_TARGET_CM = 4
         const val MAX_BEHIND_END_LINE = 1.5
+        const val MIN_BEHIND_END_LINE = -0.5
+        const val MIN_GUN_HEIGHT = 0.10
+        const val MAX_GUN_HEIGHT = 0.80
         const val MIN_LEVEL_TILT = 10
     }
 }

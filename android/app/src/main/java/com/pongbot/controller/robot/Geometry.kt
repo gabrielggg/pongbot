@@ -9,7 +9,8 @@ import kotlin.math.sqrt
 object Geometry {
     const val STEPS_PER_REV = 200.0
     const val PAN_GEAR_RATIO = 144.0 / 17.0
-    const val TILT_GEAR_RATIO = 64.0 / 21.0
+    /** Measured on pongbot: t400 turns the gun 37°, from its rest (53° up from straight down) to level, at 1/8 step. */
+    const val TILT_GEAR_RATIO = 400.0 * 360.0 / (37.0 * 1600.0)
     const val SIDE_STEPS = 400
 
     const val TURRET_DIAMETER_MM = 185.0

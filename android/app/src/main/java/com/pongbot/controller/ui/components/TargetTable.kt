@@ -73,6 +73,8 @@ fun spinColor(kind: SpinKind): Color = when (kind) {
 @Composable
 fun TargetTable(
     program: TargetProgram,
+    /** The shortest depth the picked target's wheels reach before the net stops the ball, to shade what's shorter. */
+    shortestReach: Double?,
     selectedId: Long?,
     showGrid: Boolean,
     run: RunState,
@@ -172,6 +174,7 @@ fun TargetTable(
         val l = TargetLayout(size, density)
         drawTable(l)
         if (showGrid && !marking) drawGrid(l, textMeasurer)
+        if (shortestReach != null && !marking) drawOutOfReach(l, shortestReach, textMeasurer)
         val aim = l.toScreen(TablePoint(aimDepth.toDouble(), aimLateral.toDouble()))
         program.targets.forEachIndexed { index, target ->
             val emphasized = target.id == selectedId || target == active
@@ -301,6 +304,34 @@ private fun DrawScope.drawGrid(l: TargetLayout, textMeasurer: TextMeasurer) {
         rotate(degrees = -90f, pivot = center) {
             drawText(text, topLeft = Offset(center.x - text.size.width / 2f, center.y - text.size.height / 2f))
         }
+    }
+}
+
+/** The band between the net and the shortest the picked spin reaches: balls aimed there hit the net. */
+private fun DrawScope.drawOutOfReach(l: TargetLayout, shortest: Double, textMeasurer: TextMeasurer) {
+    val bottom = l.toScreen(TablePoint(shortest.coerceAtMost(Table.LENGTH), 0.0)).y
+    val top = l.yNet + 3f * l.dp
+    if (bottom <= top + 4f * l.dp) return
+    val width = l.tableRight - l.tableLeft
+    drawRect(Color(0xFF0B1224).copy(alpha = 0.45f), Offset(l.tableLeft, top), Size(width, bottom - top))
+    // Hatching, clipped to the band
+    val gap = 9f * l.dp
+    var x = l.tableLeft - (bottom - top)
+    while (x < l.tableRight) {
+        val start = Offset(maxOf(x, l.tableLeft), top + maxOf(0f, l.tableLeft - x))
+        val endX = minOf(x + (bottom - top), l.tableRight)
+        val end = Offset(endX, top + (endX - x))
+        if (end.x > start.x) drawLine(Color.White.copy(alpha = 0.12f), start, end, 1.2f * l.dp)
+        x += gap
+    }
+    drawLine(Pong.Amber.copy(alpha = 0.8f), Offset(l.tableLeft, bottom), Offset(l.tableRight, bottom), 1.5f * l.dp,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f * l.dp, 4f * l.dp)))
+    val label = textMeasurer.measure(
+        "Too short for this spin: the net",
+        TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Pong.Amber),
+    )
+    if (label.size.height < bottom - top) {
+        drawText(label, topLeft = Offset(l.centerX - label.size.width / 2f, (top + bottom) / 2f - label.size.height / 2f))
     }
 }
 

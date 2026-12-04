@@ -45,6 +45,7 @@ interface PongbotActions {
     fun undoLastTest() {}
     fun resetCalibration() {}
     fun setBehindEndLine(metres: Double) {}
+    fun setGunHeight(metres: Double) {}
     fun setLevelTilt(steps: Int) {}
 
     /** The gun's measured angle at rest (0° straight down, 90° level), or null to use the gear ratio. */

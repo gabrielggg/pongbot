@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-1.1-debug.apk`](apk/pongbot-1.1-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.1-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-1.2-debug.apk`](apk/pongbot-1.2-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.2-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -49,17 +49,19 @@ A program of up to 16 targets anywhere on the player's half. Each target has its
 
 Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that depends on the spin:
 
-- The starting point is your tested shots. Topspin (`B750 b0 t500`) and Backspin (`B500 b600 t450`) both land about 15 cm before the end line. A shot without a tested tilt starts in between.
-- For shorter balls the app lowers the tilt. How much comes from a flight model of a table tennis ball with drag and spin. At `t500` the gun is about level and the tested shots still land long, so the balls are fast (about 10 to 19 m/s, depending on how high the gun is). A degree of tilt then moves the landing about 14 cm with topspin, 16 with no spin and 20 with strong backspin; a degree is about 13.5 tilt steps. Before any test balls, a mid-table topspin ball goes at about `t462` and a short one at about `t426`, against `t500` for a long one.
-- A fast ball can't come down steeply. Lowering the tilt sends it into the net before it lands much shorter than mid-table, so tilt alone reaches roughly 1.8 to 2.5 m from the robot's end line, depending on the gun's height. For short balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it learns its own heights from its own test balls. The app warns about targets shorter than 2 m until a test ball has landed there.
+- The starting point is your tested shots. Topspin (`B750 b0 t500`) and Backspin (`B500 b600 t450`) both land about 15 cm before the end line.
+- The rest comes from a flight model of a table tennis ball with gravity, air drag and spin, launched from the gun. The gun is 34 cm above the table and level at `t400` (37° up from its rest), so `t500` sends the ball about 9° up and `t450` about 5° up. From that, the app works out each shot's ball speed (about 9 m/s for both) and how far it flies at every other tilt. A shot without a tested tilt starts between the two.
+- For the tested topspin, a degree of tilt (10.8 steps) moves the landing about 10 cm, about 12 cm for the backspin. Before any test balls, a mid-table topspin ball goes at about `t457` and a mid-table backspin ball at about `t415`.
+- A ball can only come down so steeply. Tilted lower, it hits the net: the tested topspin reaches down to about 1.85 m from the robot's end line (48 cm past the net), the backspin to about 1.93 m. When you pick a target, the table shades what its spin can't reach, and a target in that band gets a warning. For shorter balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it gets its own flight from the same model, and its own test balls.
 - These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
-- Each mark corrects the height for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
+- Each mark corrects the flight model for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
 - **Aim** shows how many test balls the app has learned from and the left/right correction. **Undo last** removes a mark you got wrong, and **Start over** forgets them all.
-- **The robot**, in the same card, says how the gun moves. Angles count from straight down (0°) to level (90°):
-  - **Gun level at:** the tilt that makes the gun level, `t500` on pongbot.
-  - **Gun at rest:** the gun's angle at power-on, which is home. Until you set it, it comes from the gear ratio (64/21 gives 53°: 500 steps turn the gun about 37°). If you measure it, for example with a phone's level app, set it here: from 37.5° the same 500 steps would be 52.5°, about 9.5 steps per degree instead of 13.5.
-  - **Behind its end line:** where the ball leaves the robot, 10 cm unless you change it.
-  - Test balls are kept in steps, so changing these keeps them. Only the starting guess for heights without test balls changes.
+- **The robot**, in the same card, describes the gun. Angles count from straight down (0°) to level (90°):
+  - **Gun level at:** the tilt that makes the gun level, `t400` on pongbot.
+  - **Gun at rest:** the gun's angle at power-on, which is home: 53° on pongbot. It comes from the tilt gear ratio in the app and firmware (measured: 400 steps turn the gun 37°). Set it here if you measure something else.
+  - **Gun height:** above the table, 34 cm.
+  - **Gun behind the end line:** where the ball leaves the gun, 10 cm unless you change it. Negative means over the table.
+  - Test balls are kept in steps, so changing these keeps them. Only the flight model's starting guess changes.
 
 #### Zones
 
@@ -75,7 +77,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
 - **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
-- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t500`).
+- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`).
 - **Shots:** **Topspin** (`B750 b0 t500`) and **Backspin** (`B500 b600 t450`) are the tested settings. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 
 ### Aim
@@ -100,7 +102,7 @@ Everything the app sends and the robot answers. Quick buttons send common comman
 
 - The app reads the robot's own steps per degree from its status report, so its positions stay right even if the firmware is built with another gear ratio.
 - The firmware doesn't answer the tilt command, so the app counts tilt steps itself from home. The robot's status report and `h` set it right again. After a target program ends, the app asks for a status report, because the robot may already have turned to the next target.
-- Targets are aimed from home. Make home the same every time: the robot pointing at the middle of the table, at the tilt you tested the shots from. That's normally where it rests when you switch it on. Test balls learned with one home are wrong for another.
+- Targets are aimed from home. Tilt's home is the gun resting on its stop, where it is when you switch the robot on; tilt never goes below it. Pan's home should point at the middle of the table. Test balls learned with one home are wrong for another.
 - If left and right look swapped after a few test balls, the app says so. Turn on **Reverse pan** in the Robot tab and undo those test balls.
 - The screen stays on while balls are flying.
 - Your drills, target programs, shots and test balls are kept on the phone.
@@ -117,7 +119,8 @@ Kotlin with Jetpack Compose (Material 3), in a single activity.
 | `robot/DemoRobot.kt` | The demo robot |
 | `model/Presets.kt` | Built-in drills and shots, spin calculation, saving presets, programs and test balls |
 | `model/Targets.kt` | The table, targets, target programs and the built-in ones |
-| `model/AimModel.kt` | Pan and tilt for any spot: the tested shots, the flight model's slopes and what test balls taught it |
+| `model/AimModel.kt` | Pan and tilt for any spot: the tested shots, the flight model and what test balls taught it |
+| `model/Flight.kt` | The flight model: gravity, drag and spin, a ball's speed from a tested shot, and how far it flies at each tilt |
 | `ui/State.kt` | App state and `RobotReducer`, which applies each robot event |
 | `ui/PongbotViewModel.kt` | Connection, sending commands in order, sending programs one answered command at a time, test balls, presets |
 | `ui/PongbotApp.kt` | App frame, tabs, connection sheet, out-of-balls dialog |

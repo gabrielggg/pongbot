@@ -49,8 +49,11 @@ class AimModelTest {
     private val noSpin = SpinChoice("No spin", 600, 600, null)
     private val longCenter = TablePoint(Table.LONG, 0.0)
 
-    /** Where Topspin's tested t500 is, in degrees from home with the gear ratio: about 37°. */
+    /** Where Topspin's tested t500 is, in degrees from home: about 46° (t400 is level, 37° up from rest). */
     private val t500 = 500 / Geometry.tiltStepsPerDegree(8)
+
+    /** Where the gun is level, in degrees from home: 37°. */
+    private val level = 400 / Geometry.tiltStepsPerDegree(8)
 
     /** Test balls keep their tilt in steps at 1/8 step. */
     private fun tilt8(degreesFromHome: Double) = degreesFromHome * Geometry.tiltStepsPerDegree(8)
@@ -97,35 +100,42 @@ class AimModelTest {
     }
 
     @Test
-    fun startingHeightsForFastLevelShots() {
+    fun startingHeightsFromTheFlightModel() {
         val model = AimModel(Calibration())
-        // About 14 cm per degree for topspin and 13.5 steps per degree: a few degrees between long and short
-        assertEquals(462.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(426.0, model.aim(TablePoint(Table.SHORT, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(417.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        // Gun 34 cm up; the tested shots leave 9.25° (t500) and 4.6° (t450) above level at about 9 m/s
+        assertEquals(457.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(415.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(9.17, model.depthFit(topspin, 2.3, 8).speed!!, 0.05)
+        // The net stops shorter balls: topspin reaches down to about 1.85 m from the robot's end line, backspin 1.93 m
+        assertEquals(1.845, model.shortestDepth(topspin, 8)!!, 0.01)
+        assertEquals(1.93, model.shortestDepth(backspin, 8)!!, 0.01)
     }
 
     @Test
     fun tiltAnglesCountFromLevel() {
-        val gearing = TiltGeometry()
-        assertEquals(53.1, gearing.restAngleShown, 0.1) // 90° − 500 steps at 64/21
-        assertEquals(0.0, gearing.aboveLevel(500.0, 8), 1e-9)
-        assertEquals(-3.69, gearing.aboveLevel(450.0, 8), 0.01)
-        assertEquals(0.0, gearing.aboveLevel(1000.0, 16), 1e-9)
-        val measured = TiltGeometry(restAngle = 37.5) // 500 steps turn the gun 52.5°
-        assertEquals(500 / 52.5, measured.stepsPerDegree8, 1e-9)
-        assertEquals(-5.25, measured.aboveLevel(450.0, 8), 0.01)
+        val measured = TiltGeometry() // t400 is level, 37° up from the rest at 53°
+        assertEquals(53.0, measured.restAngleShown, 1e-9)
+        assertEquals(400 / 37.0, measured.stepsPerDegree8, 1e-9)
+        assertEquals(0.0, measured.aboveLevel(400.0, 8), 1e-9)
+        assertEquals(9.25, measured.aboveLevel(500.0, 8), 1e-9)
+        assertEquals(4.625, measured.aboveLevel(450.0, 8), 1e-9)
+        assertEquals(0.0, measured.aboveLevel(800.0, 16), 1e-9)
+        val other = TiltGeometry(restAngle = 37.5) // the same 400 steps would turn the gun 52.5°
+        assertEquals(400 / 52.5, other.stepsPerDegree8, 1e-9)
+        assertEquals(6.5625, other.aboveLevel(450.0, 8), 1e-9)
     }
 
     @Test
-    fun aMeasuredRestAngleChangesHowManyStepsADegreeIs() {
-        val short = TablePoint(Table.SHORT, 0.0)
-        val gearing = AimModel(Calibration()).aim(short, topspin, 8)
-        val measured = AimModel(Calibration(tilt = TiltGeometry(restAngle = 37.5))).aim(short, topspin, 8)
-        // The same 5.5° lower is fewer steps when a step is a bigger angle
-        assertEquals(426.0, gearing.tiltSteps.toDouble(), 2.0)
-        assertEquals(448.0, measured.tiltSteps.toDouble(), 2.0)
-        assertEquals(gearing.aboveLevelDeg, measured.aboveLevelDeg, 0.1)
+    fun aDifferentRestAngleChangesTheHeightsBetweenTheTestedShots() {
+        val mid = TablePoint(Table.MID, 0.0)
+        val measured = AimModel(Calibration())
+        val other = AimModel(Calibration(tilt = TiltGeometry(restAngle = 37.5)))
+        // The tested shot stays where it was tested; how far each step moves the ball changes
+        assertEquals(500, measured.aim(longCenter, topspin, 8).tiltSteps)
+        assertEquals(500, other.aim(longCenter, topspin, 8).tiltSteps)
+        val a = measured.aim(mid, topspin, 8).tiltSteps
+        val b = other.aim(mid, topspin, 8).tiltSteps
+        assertTrue("$a and $b", a != b && a in 400..499 && b in 400..499)
     }
 
     @Test
@@ -204,21 +214,22 @@ class AimModelTest {
     @Test
     fun warnings() {
         val model = AimModel(Calibration())
-        // A fast ball tilted down soon meets the net: short targets get a warning until a test ball lands there
-        assertTrue(AimWarning.VERY_SHORT in model.aim(TablePoint(Table.SHORT, 0.0), topspin, 8).warnings)
-        assertFalse(AimWarning.VERY_SHORT in model.aim(TablePoint(Table.MID, 0.0), topspin, 8).warnings)
-        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 5), Landing.Spot(TablePoint(1.85, 0.0))))
-        assertFalse(AimWarning.VERY_SHORT in AimModel(landedShort).aim(TablePoint(Table.SHORT, 0.0), topspin, 8).warnings)
+        // Shorter than the net lets topspin reach (about 1.85 m): a warning until a test ball lands that short
+        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
+        assertFalse(AimWarning.TOO_SHORT in model.aim(TablePoint(Table.MID, 0.0), topspin, 8).warnings)
+        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.88, 0.0), backspin, 8).warnings)
+        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.78, 0.0))))
+        assertFalse(AimWarning.TOO_SHORT in AimModel(landedShort).aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
 
-        // Three balls 10° below t500 landed 1.9 m out, but one a little higher hit the net: aiming there again gets a warning
+        // Three balls 1° above level landed 1.9 m out, but one a little higher hit the net: aiming there again gets a warning
         var calibration = Calibration()
-        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 10), Landing.Spot(TablePoint(1.9, 0.0)))) }
-        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(t500 - 9.5), Landing.Net))
+        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.9, 0.0)))) }
+        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1.5), Landing.Net))
         val aim = AimModel(netAbove).aim(TablePoint(1.9, 0.0), topspin, 8)
-        assertEquals(t500 - 10, aim.tiltDeg, 0.5)
+        assertEquals(level + 1, aim.tiltDeg, 0.5)
         assertTrue(AimWarning.NET in aim.warnings)
         // The same net ball with other wheels: no warning
-        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, tilt8(t500 - 9.5), Landing.Net))
+        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, tilt8(level + 1.5), Landing.Net))
         assertFalse(AimWarning.NET in AimModel(otherWheels).aim(TablePoint(1.9, 0.0), topspin, 8).warnings)
     }
 

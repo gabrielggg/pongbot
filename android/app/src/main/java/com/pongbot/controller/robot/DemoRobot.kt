@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.6.0), including ball programs and shot programs with the firmware's timing, and runs out of
+ * firmware (version 3.6.1), including ball programs and shot programs with the firmware's timing, and runs out of
  * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts.
  */
 class DemoRobotLink(
@@ -66,7 +66,8 @@ class DemoRobotLink(
         when (command[0]) {
             'p' -> handlePan(value)
             'x' -> handleFeed(value)
-            't' -> tiltSteps -= leadingLong(value) // The firmware turns positive tilt values backwards
+            // The firmware turns positive tilt values backwards, and never below home (the gun's rest stop)
+            't' -> tiltSteps = minOf(0L, tiltSteps - leadingLong(value))
             'h' -> {
                 panSteps = 0
                 tiltSteps = 0
@@ -167,7 +168,7 @@ class DemoRobotLink(
         val v = if (SHOT.matches(value)) value.split(',').map { it.toInt() } else null
         val limit = Commands.MAX_SHOT_POSITION
         val pwm = Commands.PWM_MAX
-        if (v == null || v[0] !in -limit..limit || v[1] !in -limit..limit || v[2] !in -pwm..pwm || v[3] !in -pwm..pwm || v[4] !in 1..9) {
+        if (v == null || v[0] !in -limit..limit || v[1] !in 0..limit || v[2] !in -pwm..pwm || v[3] !in -pwm..pwm || v[4] !in 1..9) {
             say("Invalid shot.")
             return
         }
@@ -432,7 +433,7 @@ class DemoRobotLink(
             "Ball switch: released",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.6.0",
+            "Version: 3.6.1",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",

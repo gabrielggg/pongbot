@@ -36,7 +36,7 @@ data class TestBall(
  * 90° is level. The gun rests below level when the robot is switched on (home), and [levelSteps] from there it's level.
  */
 data class TiltGeometry(
-    /** Tilt steps from home, at 1/8 step, that make the gun level: t500 on pongbot. */
+    /** Tilt steps from home, at 1/8 step, that make the gun level: t400 on pongbot. */
     val levelSteps: Int = DEFAULT_LEVEL_STEPS,
     /** The gun's angle at home, if measured. Null: worked out from the firmware's tilt gear ratio. */
     val restAngle: Double? = null,
@@ -45,7 +45,7 @@ data class TiltGeometry(
     val stepsPerDegree8: Double
         get() = restAngle?.let { levelSteps / (LEVEL_ANGLE - it) } ?: Geometry.tiltStepsPerDegree(8)
 
-    /** The gun's angle at home: measured, or from the gear ratio (about 53° for t500 at 64/21). */
+    /** The gun's angle at home: measured, or from the gear ratio (53° on pongbot: t400 turns it 37° to level). */
     val restAngleShown: Double get() = restAngle ?: (LEVEL_ANGLE - levelSteps / Geometry.tiltStepsPerDegree(8))
 
     fun stepsPerDegree(stepMode: Int): Double = stepsPerDegree8 * stepMode / 8.0
@@ -55,15 +55,17 @@ data class TiltGeometry(
 
     companion object {
         const val LEVEL_ANGLE = 90.0
-        const val DEFAULT_LEVEL_STEPS = 500
+        const val DEFAULT_LEVEL_STEPS = 400
         const val MAX_REST_ANGLE = 85.0
     }
 }
 
 /** Everything the app has learned about where the robot's balls go. */
 data class Calibration(
-    /** How far behind its own end line the robot launches the ball, in metres. */
+    /** How far behind its own end line the gun launches the ball, in metres. Negative: over the table. */
     val behindEndLine: Double = DEFAULT_BEHIND_END_LINE,
+    /** The gun's height above the table, in metres. */
+    val gunHeight: Double = DEFAULT_GUN_HEIGHT,
     val tilt: TiltGeometry = TiltGeometry(),
     val tests: List<TestBall> = emptyList(),
 ) {
@@ -73,12 +75,13 @@ data class Calibration(
 
     companion object {
         const val DEFAULT_BEHIND_END_LINE = 0.10
+        const val DEFAULT_GUN_HEIGHT = 0.34
         const val MAX_TESTS = 200
     }
 }
 
 enum class AimWarning(val message: String) {
-    VERY_SHORT("Short for these wheels: tilting down may put the ball in the net. Slower wheels reach shorter."),
+    TOO_SHORT("Shorter than these wheels reach: tilted this low, the ball should hit the net. Slower wheels reach shorter."),
     NET("A test ball this low hit the net."),
     LONG("A test ball this high went long."),
     OUT_OF_REACH("Out of the robot's reach: aimed as close as it can."),
@@ -101,12 +104,48 @@ data class Aim(
 data class PanFit(val scale: Double, val offsetDeg: Double, val tests: Int, val mirrored: Boolean)
 
 /**
- * How far a ball flies with one pair of wheels, near a target: range = rangeAtAnchor + metresPerDegree × (tilt − anchor).
- * Range is the flat distance from the launch point to where the ball lands.
+ * How far a ball flies with one pair of wheels, near a target, against tilt in degrees from home. Range is the flat
+ * distance from the gun to the first bounce.
+ *
+ * With the flight model: range = curve(angle above level) + [a] + [k] × (tilt − anchor), the line being what test
+ * balls say the flight model gets wrong. Without it: range = [a] + [k] × (tilt − anchor).
  */
-data class DepthFit(val anchorDeg: Double, val rangeAtAnchor: Double, val metresPerDegree: Double, val tests: Int) {
-    fun tiltFor(range: Double): Double = anchorDeg + (range - rangeAtAnchor) / metresPerDegree
-    fun rangeAt(tiltDeg: Double): Double = rangeAtAnchor + metresPerDegree * (tiltDeg - anchorDeg)
+class DepthFit(
+    /** The tilt of the shot this starts from: the tested or preset tilt, in degrees from home. */
+    val anchorDeg: Double,
+    /** Landed test balls with these wheels. */
+    val tests: Int,
+    private val levelDeg: Double,
+    private val curve: FlightCurve?,
+    private val a: Double,
+    private val k: Double,
+) {
+    val usesFlightModel: Boolean get() = curve != null
+
+    /** The ball speed the flight model gives these wheels, in m/s. */
+    val speed: Double? get() = curve?.speed
+
+    fun rangeAt(tiltDeg: Double): Double =
+        (curve?.rangeAt(tiltDeg - levelDeg) ?: 0.0) + a + k * (tiltDeg - anchorDeg)
+
+    /** Metres further per degree more tilt, at the anchor. */
+    val metresPerDegree: Double get() = (curve?.slopeAt(anchorDeg - levelDeg) ?: 0.0) + k
+
+    /** The lowest tilt (degrees from home) whose ball clears the net, if the flight model knows it. */
+    val netLimitDeg: Double? get() = curve?.let { it.netLimitDeg + levelDeg }
+
+    /** The tilt in [lowDeg]..[highDeg] that sends the ball [range] away, or the nearer end if none does. */
+    fun tiltFor(range: Double, lowDeg: Double, highDeg: Double): Double {
+        if (range <= rangeAt(lowDeg)) return lowDeg
+        if (range >= rangeAt(highDeg)) return highDeg
+        var lo = lowDeg
+        var hi = highDeg
+        repeat(50) {
+            val mid = (lo + hi) / 2
+            if (rangeAt(mid) >= range) hi = mid else lo = mid
+        }
+        return (lo + hi) / 2
+    }
 }
 
 /**
@@ -116,13 +155,12 @@ data class DepthFit(val anchorDeg: Double, val rangeAtAnchor: Double, val metres
  * pair of wheel speeds gets its own line of distance against tilt:
  *  - It starts at the tested shots: Topspin (B750 b0) at t500 and Backspin (B500 b600) at t450 both land about 15 cm
  *    before the far end line. Other wheels start from their preset's tilt, or from a tilt between those two.
- *  - Its slope (how much further a degree of tilt sends the ball) comes from a flight model with drag and spin.
- *    At t500 the gun is about level and the tested shots still land long, so the balls are fast (10 to 19 m/s,
- *    depending on how high the gun is): a degree of tilt moves them about 14 cm with strong topspin, 16 with none
- *    and 20 with strong backspin. Degrees become steps through [TiltGeometry]: about 13.5 steps per degree from
- *    the gear ratio, or what a measured rest angle says.
- *  - A fast ball can't come down steeply: lowering the tilt sends it into the net before it lands much short of
- *    mid-table. Short balls need slower wheels, which get their own line from their own test balls.
+ *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t400
+ *    is level, so t500 is about 9° up and t450 about 5° up), it finds the ball speed that lands the tested shot there
+ *    (about 9 m/s), then how far that ball flies at every other angle. For the tested topspin that's about 10 cm
+ *    further per degree of tilt (10.8 steps); the net stops balls aimed shorter than about 1.84 m from the robot's
+ *    end line (1.93 m for the tested backspin). Shorter balls need slower wheels.
+ *  - If the flight model can't make a shot land at its tested spot, a straight line with a typical slope stands in.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
  *    Test balls also correct pan, for all wheels together.
  */
@@ -131,6 +169,9 @@ class AimModel(private val calibration: Calibration) {
 
     /** Tilt degrees in this model are degrees from home, at this many steps per degree (1/8 step). */
     private val tiltPerDeg8 = calibration.tilt.stepsPerDegree8
+
+    /** Where the gun is level, in degrees from home. */
+    private val levelDeg = calibration.tilt.levelSteps / tiltPerDeg8
 
     private val TestBall.tiltDeg: Double get() = tilt8 / tiltPerDeg8
 
@@ -144,22 +185,31 @@ class AimModel(private val calibration: Calibration) {
         val panDeg = pan.scale * direction + pan.offsetDeg
 
         val depth = depthFit(spin, range, stepMode)
-        val rawTilt = depth.tiltFor(range)
-        var tiltDeg = rawTilt.coerceIn(depth.anchorDeg - MAX_TILT_BELOW_ANCHOR, depth.anchorDeg + MAX_TILT_ABOVE_ANCHOR)
-        var outOfReach = tiltDeg != rawTilt
+        // Never below home: the gun rests on a stop there
+        val low = maxOf(0.0, depth.anchorDeg - MAX_TILT_BELOW_ANCHOR)
+        val high = maxOf(low, depth.anchorDeg + MAX_TILT_ABOVE_ANCHOR)
+        var tiltDeg = depth.tiltFor(range, low, high)
+        var outOfReach = (tiltDeg <= low && depth.rangeAt(low) > range + REACH_SLACK) ||
+            (tiltDeg >= high && depth.rangeAt(high) < range - REACH_SLACK)
 
         val panPerDeg = Geometry.panStepsPerDegree(stepMode)
         val tiltPerDeg = calibration.tilt.stepsPerDegree(stepMode)
         val panSteps = (panDeg * panPerDeg).roundToInt().coerceIn(-Commands.MAX_SHOT_POSITION, Commands.MAX_SHOT_POSITION)
-        val tiltSteps = (tiltDeg * tiltPerDeg).roundToInt().coerceIn(-Commands.MAX_SHOT_POSITION, Commands.MAX_SHOT_POSITION)
+        val tiltSteps = (tiltDeg * tiltPerDeg).roundToInt().coerceIn(0, Commands.MAX_SHOT_POSITION)
         if (abs(panSteps / panPerDeg - panDeg) > 0.5 || abs(tiltSteps / tiltPerDeg - tiltDeg) > 0.5) outOfReach = true
         tiltDeg = tiltSteps / tiltPerDeg
 
         val warnings = mutableListOf<AimWarning>()
         val tests = calibration.testsWith(spin.wheels)
-        if (target.depth < VERY_SHORT_DEPTH && tests.none { it.landedDepth()?.let { d -> abs(d - target.depth) < 0.15 } == true }) {
-            warnings += AimWarning.VERY_SHORT
+        val netLimit = depth.netLimitDeg
+        val tooShort = if (netLimit != null) {
+            // Shorter than the net lets these wheels reach, unless a test ball did land this short
+            range < depth.rangeAt(netLimit) - REACH_SLACK &&
+                tests.none { it.landedDepth()?.let { d -> d <= target.depth + LANDED_THIS_SHORT } == true }
+        } else {
+            target.depth < SHORT_DEPTH && tests.none { it.landedDepth()?.let { d -> abs(d - target.depth) < 0.15 } == true }
         }
+        if (tooShort) warnings += AimWarning.TOO_SHORT
         if (tests.any { it.landing == Landing.Net && it.tiltDeg >= tiltDeg - SAME_HEIGHT_DEG }) warnings += AimWarning.NET
         if (tests.any { it.landing == Landing.Long && it.tiltDeg <= tiltDeg + SAME_HEIGHT_DEG }) warnings += AimWarning.LONG
         if (outOfReach) warnings += AimWarning.OUT_OF_REACH
@@ -174,22 +224,27 @@ class AimModel(private val calibration: Calibration) {
         )
     }
 
-    /** The distance line for these wheels near [range], from the tested shots, the flight model and test balls. */
+    /** How far these wheels send the ball near [range], from the tested shots, the flight model and test balls. */
     fun depthFit(spin: SpinChoice, range: Double, stepMode: Int): DepthFit {
         // A preset's tilt is in steps of the current step mode, like the 't' moves that apply it
         val anchor = (spin.tilt?.let { it * 8.0 / stepMode } ?: defaultAnchorSteps8(spin.top, spin.bottom)) / tiltPerDeg8
         val rangeAtAnchor = TESTED_DEPTH + calibration.behindEndLine
-        val slope = priorMetresPerDegree(spin.top, spin.bottom)
+        val curve = flightCurve(spin, anchor - levelDeg, rangeAtAnchor)
 
-        // Weighted least squares for (range at anchor, slope) with the prior as two extra observations
-        val priorA = 1.0 / (PRIOR_RANGE_SD * PRIOR_RANGE_SD)
-        val slopeSd = PRIOR_SLOPE_RELATIVE_SD * slope
-        val priorK = 1.0 / (slopeSd * slopeSd)
+        // Weighted least squares for (a, k) with the prior as two extra observations. With the flight model, a and k
+        // correct it and start at 0; without it, they're the line itself and start at the tested shot and a typical slope.
+        val slope = curve?.slopeAt(anchor - levelDeg) ?: priorMetresPerDegree(spin.top, spin.bottom)
+        val a0 = if (curve != null) 0.0 else rangeAtAnchor
+        val k0 = if (curve != null) 0.0 else slope
+        val aSd = if (curve != null) CORRECTION_RANGE_SD else PRIOR_RANGE_SD
+        val kSd = (if (curve != null) CORRECTION_SLOPE_RELATIVE_SD else PRIOR_SLOPE_RELATIVE_SD) * slope
+        val priorA = 1.0 / (aSd * aSd)
+        val priorK = 1.0 / (kSd * kSd)
         var s00 = priorA
         var s01 = 0.0
         var s11 = priorK
-        var r0 = priorA * rangeAtAnchor
-        var r1 = priorK * slope
+        var r0 = priorA * a0
+        var r1 = priorK * k0
         var landed = 0
         for (test in calibration.testsWith(spin.wheels)) {
             // A ball in the net came down about at the net; one that went long, a little past the end line.
@@ -202,24 +257,54 @@ class AimModel(private val calibration: Calibration) {
             val near = (testRange - range) / NEARBY_RANGE
             val w = exp(-0.5 * near * near) / (sd * sd)
             val u = test.tiltDeg - anchor
+            // What's left to explain once the flight model has had its say
+            val y = testRange - (curve?.rangeAt(test.tiltDeg - levelDeg) ?: 0.0)
             s00 += w
             s01 += w * u
             s11 += w * u * u
-            r0 += w * testRange
-            r1 += w * u * testRange
+            r0 += w * y
+            r1 += w * u * y
             if (test.landing is Landing.Spot) landed++
         }
         val det = s00 * s11 - s01 * s01
         var a = (r0 * s11 - r1 * s01) / det
         var k = (s00 * r1 - s01 * r0) / det
-        val minK = MIN_SLOPE_FACTOR * slope
-        val maxK = MAX_SLOPE_FACTOR * slope
+        // Noisy marks can't turn the line flat or backwards: keep the slope in range and refit the distance
+        val minK = if (curve != null) -MAX_CORRECTION_DOWN * slope else MIN_SLOPE_FACTOR * slope
+        val maxK = if (curve != null) MAX_CORRECTION_UP * slope else MAX_SLOPE_FACTOR * slope
         if (k < minK || k > maxK) {
-            // Noisy marks can't turn the line flat or backwards: keep the slope in range and refit the distance
             k = k.coerceIn(minK, maxK)
             a = (r0 - s01 * k) / s00
         }
-        return DepthFit(anchor, a, k, landed)
+        return DepthFit(anchor, landed, levelDeg, curve, a, k)
+    }
+
+    /**
+     * The shortest depth (from the robot's end line) these wheels reach by tilting before the net stops the ball,
+     * or null if the flight model can't tell. A test ball that landed shorter wins.
+     */
+    fun shortestDepth(spin: SpinChoice, stepMode: Int): Double? {
+        val probe = depthFit(spin, Table.NET + calibration.behindEndLine + SHORT_PROBE, stepMode)
+        val limit = probe.netLimitDeg ?: return null
+        val model = probe.rangeAt(maxOf(0.0, limit)) - calibration.behindEndLine
+        val landed = calibration.testsWith(spin.wheels).mapNotNull { it.landedDepth() }.minOrNull()
+        return if (landed != null) minOf(model, landed) else model
+    }
+
+    private fun flightCurve(spin: SpinChoice, anchorAboveLevel: Double, anchorRange: Double): FlightCurve? {
+        val netDistance = Table.NET + calibration.behindEndLine
+        if (netDistance <= 0.2) return null
+        return cachedCurve(
+            CurveKey(
+                Flight.spinFor(spin.top, spin.bottom),
+                anchorAboveLevel,
+                anchorRange,
+                calibration.gunHeight,
+                netDistance,
+                anchorAboveLevel - MAX_TILT_BELOW_ANCHOR,
+                anchorAboveLevel + MAX_TILT_ABOVE_ANCHOR,
+            ),
+        )
     }
 
     private fun fitPan(): PanFit {
@@ -267,11 +352,42 @@ class AimModel(private val calibration: Calibration) {
         const val TESTED_DEPTH = Table.LONG
         val TESTED = listOf(TestedShot(750, 0, 500), TestedShot(500, 600, 450))
 
-        /** Shorter than this, a fast ball tilted down may not clear the net (unless a test ball landed there). */
-        const val VERY_SHORT_DEPTH = 2.0
-        private const val MAX_TILT_BELOW_ANCHOR = 40.0
-        private const val MAX_TILT_ABOVE_ANCHOR = 25.0
+        /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */
+        const val SHORT_DEPTH = 2.0
+        private const val MAX_TILT_BELOW_ANCHOR = 25.0
+        private const val MAX_TILT_ABOVE_ANCHOR = 15.0
         private const val SAME_HEIGHT_DEG = 0.25
+        private const val REACH_SLACK = 0.02
+        private const val LANDED_THIS_SHORT = 0.05
+        private const val SHORT_PROBE = 0.6
+
+        private const val CORRECTION_RANGE_SD = 0.20
+        private const val CORRECTION_SLOPE_RELATIVE_SD = 0.4
+        private const val MAX_CORRECTION_DOWN = 0.7
+        private const val MAX_CORRECTION_UP = 2.0
+
+        private data class CurveKey(
+            val spin: Double,
+            val anchorDeg: Double,
+            val anchorRange: Double,
+            val height: Double,
+            val netDistance: Double,
+            val fromDeg: Double,
+            val toDeg: Double,
+        )
+
+        private class CurveEntry(val curve: FlightCurve?)
+
+        /** Flight curves take a few milliseconds each: keep the recent ones. */
+        private val curves = object : LinkedHashMap<CurveKey, CurveEntry>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CurveKey, CurveEntry>?) = size > 48
+        }
+
+        private fun cachedCurve(key: CurveKey): FlightCurve? = synchronized(curves) {
+            curves.getOrPut(key) {
+                CurveEntry(FlightCurve.through(key.spin, key.anchorDeg, key.anchorRange, key.height, key.netDistance, key.fromDeg, key.toDeg))
+            }.curve
+        }
 
         private const val PRIOR_RANGE_SD = 0.30
         private const val PRIOR_SLOPE_RELATIVE_SD = 0.5
