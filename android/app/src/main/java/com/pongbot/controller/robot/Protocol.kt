@@ -69,6 +69,14 @@ object Commands {
 
     /** The highest wheel speed the firmware allows (DC_MOTOR_MAX_PWM): half power, as stronger makes the robot vibrate. */
     const val PWM_MAX = 2048
+
+    /** About the least that starts a wheel turning by itself. Training balls keep every wheel off or at this or more. */
+    const val START_PWM = 500
+
+    /** From standstill, the firmware starts a wheel asked for [KICK_UP_TO] or less at [KICK_PWM] for [KICK_MS] first. */
+    const val KICK_UP_TO = 650
+    const val KICK_PWM = 800
+    const val KICK_MS = 200
     val STEP_MODES = listOf(1, 2, 4, 8, 16)
 
     /** The firmware's MAX_SHOT_POSITION and MAX_PROGRAM_STEPS. */

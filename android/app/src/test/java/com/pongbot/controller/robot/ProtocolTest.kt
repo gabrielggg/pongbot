@@ -1,5 +1,6 @@
 package com.pongbot.controller.robot
 
+import com.pongbot.controller.model.SpinInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -50,6 +51,19 @@ class CommandsTest {
         val refused = runCatching { Commands.addShot(ShotCommand(0, 701, 600, 600, 1)) }
         assertTrue(refused.isFailure)
         assertTrue(runCatching { Commands.addShot(ShotCommand(0, 1401, 600, 600, 1), 16) }.isFailure)
+    }
+
+    @Test
+    fun wheelLimitsAndStarts() {
+        // At most half power. About 500 starts a wheel by itself; from standstill the firmware kicks anything up to 650 at 800
+        assertEquals(2048, Commands.PWM_MAX)
+        assertEquals(500, Commands.START_PWM)
+        assertTrue(Commands.START_PWM < Commands.KICK_UP_TO && Commands.KICK_UP_TO < Commands.KICK_PWM)
+        // Spin and speed count against full power, as the wheels' own percentages do: B750 b0 is 18 % and 9 %
+        val spin = SpinInfo.of(750, 0)
+        assertEquals(0.183, spin.spin, 0.001)
+        assertEquals(0.092, spin.speed, 0.001)
+        assertEquals(0.5, SpinInfo.of(2048, 2048).speed, 0.001)
     }
 
     @Test(expected = IllegalArgumentException::class)

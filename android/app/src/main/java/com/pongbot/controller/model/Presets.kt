@@ -31,18 +31,19 @@ enum class SpinKind(val label: String) { TOPSPIN("Topspin"), BACKSPIN("Backspin"
 
 /**
  * Spin and speed from the two wheels. The top wheel turning faster gives topspin, the bottom one backspin.
- * [spin] is the difference between the wheels as a fraction of full speed (0..1), [speed] their average (-1..1).
+ * [spin] is the difference between the wheels as a fraction of full power (0..1), [speed] their average (-1..1), the
+ * same way the wheels' own percentages count: B2048, the most they're allowed, is 50 %.
  */
 data class SpinInfo(val kind: SpinKind, val spin: Double, val speed: Double) {
     companion object {
         fun of(top: Int, bottom: Int): SpinInfo {
-            val difference = (top - bottom).toDouble() / Commands.PWM_MAX
+            val difference = (top - bottom).toDouble() / Commands.PWM_FULL
             val kind = when {
                 abs(difference) < 0.01 -> SpinKind.NONE
                 difference > 0 -> SpinKind.TOPSPIN
                 else -> SpinKind.BACKSPIN
             }
-            return SpinInfo(kind, abs(difference).coerceAtMost(1.0), (top + bottom) / 2.0 / Commands.PWM_MAX)
+            return SpinInfo(kind, abs(difference).coerceAtMost(1.0), (top + bottom) / 2.0 / Commands.PWM_FULL)
         }
     }
 }

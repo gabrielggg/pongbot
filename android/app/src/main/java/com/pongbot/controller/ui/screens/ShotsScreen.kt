@@ -70,10 +70,12 @@ import com.pongbot.controller.ui.components.SpinView
 import com.pongbot.controller.ui.components.StatusDot
 import com.pongbot.controller.ui.components.formatLevel
 import com.pongbot.controller.ui.components.formatPercent
+import com.pongbot.controller.ui.components.formatSeconds
 import com.pongbot.controller.ui.components.formatSteps
 import com.pongbot.controller.ui.components.pongChipColors
 import com.pongbot.controller.ui.theme.Pong
 import com.pongbot.controller.ui.theme.PongIcons
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
@@ -215,6 +217,14 @@ private fun WheelControl(wheel: Wheel, title: String, pwm: Int, reverse: Boolean
                     Text("0", style = MaterialTheme.typography.labelSmall, color = Pong.TextMuted, modifier = Modifier.align(Alignment.Center))
                     Text("Forwards", style = MaterialTheme.typography.labelSmall, color = Pong.TextMuted, modifier = Modifier.align(Alignment.CenterEnd))
                 }
+            }
+            if (pwm != 0 && abs(pwm) <= Commands.KICK_UP_TO) {
+                // About 500 is the least that starts a wheel by itself, so the firmware kicks slow ones
+                Text(
+                    "From standstill it starts at ${Commands.KICK_PWM} for ${formatSeconds(Commands.KICK_MS / 1000.0).replace(' ', '\u00a0')}, then runs at ${abs(pwm)}.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Pong.TextMuted,
+                )
             }
         }
     }

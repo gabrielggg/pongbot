@@ -205,10 +205,16 @@ data class WheelSpeed(val fast: Double, val slow: Double) {
     }
 
     /** The fastest ball these wheel speeds allow with spin [ratio], the faster wheel at the firmware's limit. */
-    fun maxSpeed(ratio: Double): Double {
+    fun maxSpeed(ratio: Double): Double = Commands.PWM_MAX * perFasterUnit(ratio)
+
+    /** The slowest ball with spin [ratio] whose faster wheel still starts by itself: at [Commands.START_PWM]. */
+    fun minSpeed(ratio: Double): Double = Commands.START_PWM * perFasterUnit(ratio)
+
+    /** Ball speed per unit of the faster wheel, the slower one keeping spin [ratio]. */
+    private fun perFasterUnit(ratio: Double): Double {
         val r = ratio.coerceIn(-1.0, 1.0)
         val k = if (r >= 0) (1 - r) / (1 + r) else (1 + r) / (1 - r)
-        return Commands.PWM_MAX * (fast + slow * k)
+        return fast + slow * k
     }
 
     companion object {
@@ -456,8 +462,9 @@ class AimModel(private val calibration: Calibration) {
 
     /**
      * The wheels and launch angle for a training ball of [style] to bounce at [point]: the speed that lands it there at
-     * the style's arc, made into wheels with the style's spin. A spot too short for the arc gets the slowest ball, lifted
-     * to clear the net; one too long for the fastest, a higher arc. Null if the wheel speeds can't be worked out.
+     * the style's arc, made into wheels with the style's spin. A spot too short for the arc gets the slowest ball, its
+     * wheel at [Commands.START_PWM] (slower may not start) or [ShotStyle.MIN_SPEED] if that's faster, launched to just
+     * come down there; one too long for the fastest, a higher arc. Null if the wheel speeds can't be worked out.
      */
     fun styleShot(style: ShotStyle, point: TablePoint): StyleShot? {
         val wheels = wheelSpeed() ?: return null
@@ -472,9 +479,10 @@ class AimModel(private val calibration: Calibration) {
             ?.takeIf { v -> landing(v, style.launchDeg)?.let { abs(it - range) < LANDING_MATCH } == true }
         var angle = style.launchDeg
         var reachable = true
-        if (speed == null || speed < ShotStyle.MIN_SPEED) {
+        val slowest = maxOf(ShotStyle.MIN_SPEED, wheels.minSpeed(style.spinRatio))
+        if (speed == null || speed < slowest) {
             // Too short for this arc: the slowest ball, as high as it takes to clear the net and come down here
-            speed = ShotStyle.MIN_SPEED
+            speed = slowest
             val lowest = lowestClearingDeg(speed, spin, height, netDistance, topDeg) ?: return null
             angle = angleFor(speed, spin, range, lowest, topDeg, height, netDistance) ?: lowest
             // Even just over the net it comes down further than the spot: too close to the net for this ball
@@ -490,12 +498,13 @@ class AimModel(private val calibration: Calibration) {
 
     /** How short a training ball of [style] can bounce, from the robot's end line: the slowest ball just over the net. */
     fun styleShortestDepth(style: ShotStyle): Double? {
+        val slowest = maxOf(ShotStyle.MIN_SPEED, wheelSpeed()?.minSpeed(style.spinRatio) ?: return null)
         val netDistance = Table.NET + calibration.behindEndLine
         if (netDistance <= 0.2) return null
         val spin = Flight.SPIN_EFFICIENCY * style.spinRatio
         val topDeg = Commands.MAX_TILT_EIGHTH_STEPS / tiltPerDeg8 - levelDeg
-        val lowest = lowestClearingDeg(ShotStyle.MIN_SPEED, spin, calibration.gunHeight, netDistance, topDeg) ?: return null
-        val range = Flight.landing(ShotStyle.MIN_SPEED, spin, lowest, calibration.gunHeight, netDistance) ?: return null
+        val lowest = lowestClearingDeg(slowest, spin, calibration.gunHeight, netDistance, topDeg) ?: return null
+        val range = Flight.landing(slowest, spin, lowest, calibration.gunHeight, netDistance) ?: return null
         return range - calibration.behindEndLine
     }
 
@@ -638,7 +647,11 @@ class AimModel(private val calibration: Calibration) {
 
         /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */
         const val SHORT_DEPTH = 2.0
-        private const val MAX_TILT_BELOW_ANCHOR = 25.0
+        /**
+         * How far below its anchor a pair of wheels is aimed. A slow ball's anchor is its longest ball, about 40° up, and
+         * it lands short of the middle launched only 10 to 15° up, so the curve reaches well down; it stops at the net.
+         */
+        private const val MAX_TILT_BELOW_ANCHOR = 40.0
         private const val MAX_TILT_ABOVE_ANCHOR = 20.0
         private const val SAME_HEIGHT_DEG = 0.25
         private const val REACH_SLACK = 0.02

@@ -1,5 +1,7 @@
 package com.pongbot.controller.model
 
+import com.pongbot.controller.robot.Commands
+
 /** How hard a training ball is. */
 enum class Level(val label: String) {
     BEGINNER("Beginner"),
@@ -8,10 +10,14 @@ enum class Level(val label: String) {
 }
 
 /**
- * A training ball: topspin or backspin at a level. Where it should bounce decides its wheels and height. The level keeps
- * the amount of spin and the arc (beginner balls fly higher and slower, advanced ones lower and faster), and the ball
- * goes faster the further it has to fly, so every length gets its own wheels. A spot too short for the arc gets the
- * slowest ball ([MIN_SPEED]), lifted just enough to clear the net.
+ * A training ball: topspin or backspin at a level. Where it should bounce decides its wheel speed and height.
+ *
+ * Each ball turns one wheel only: the top one for topspin, the bottom one for backspin. A wheel needs about
+ * [Commands.START_PWM] to start turning, and with both wheels at that or more the ball is already fast (about 6 m/s)
+ * and has almost no spin, so a slow ball can't mix them. The level sets the arc: beginner balls fly higher and slower,
+ * so their wheel turns slower and they spin less; advanced ones fly lower and faster, with more spin. The ball goes
+ * faster the further it has to fly, so every length gets its own wheel speed. A spot too short for the arc gets the
+ * slowest ball, its wheel at [Commands.START_PWM], launched to just clear the net and come down there.
  */
 data class ShotStyle(val kind: SpinKind, val level: Level) {
     init {
@@ -20,30 +26,19 @@ data class ShotStyle(val kind: SpinKind, val level: Level) {
 
     val name: String get() = "${level.label} ${kind.label.lowercase()}"
 
-    /** The wheels' spin ratio, from -1 (bottom wheel only) to 1 (top wheel only), as [AimModel.spinRatio] counts it. */
-    val spinRatio: Double
-        get() = when (kind) {
-            SpinKind.TOPSPIN -> when (level) {
-                Level.BEGINNER -> 0.5
-                Level.INTERMEDIATE, Level.ADVANCED -> 1.0
-            }
-            else -> when (level) {
-                Level.BEGINNER -> -0.3
-                Level.INTERMEDIATE -> -0.6
-                Level.ADVANCED -> -1.0
-            }
-        }
+    /** The wheels' spin ratio, as [AimModel.spinRatio] counts it: 1, top wheel only, or -1, bottom wheel only. */
+    val spinRatio: Double get() = if (kind == SpinKind.TOPSPIN) 1.0 else -1.0
 
     /** The launch angle above level the ball keeps while it's fast enough. */
     val launchDeg: Double
         get() = when (kind) {
             SpinKind.TOPSPIN -> when (level) {
-                Level.BEGINNER -> 12.0
+                Level.BEGINNER -> 14.0
                 Level.INTERMEDIATE -> 8.0
                 Level.ADVANCED -> 4.0
             }
             else -> when (level) {
-                Level.BEGINNER -> 12.0
+                Level.BEGINNER -> 14.0
                 Level.INTERMEDIATE -> 9.0
                 Level.ADVANCED -> 6.0
             }
@@ -52,7 +47,11 @@ data class ShotStyle(val kind: SpinKind, val level: Level) {
     companion object {
         val ALL: List<ShotStyle> = listOf(SpinKind.TOPSPIN, SpinKind.BACKSPIN).flatMap { kind -> Level.entries.map { ShotStyle(kind, it) } }
 
-        /** The slowest training ball, m/s: about 480 on one wheel. Slower is outside what the robot was tested at. */
+        /**
+         * The slowest training ball, m/s, if its wheel at [Commands.START_PWM] (about 4.2 m/s) would be slower: wheels
+         * test balls show to be weak still don't fire balls slower than the robot was tested at, which may not clear
+         * the net.
+         */
         const val MIN_SPEED = 4.0
 
         /** The fastest, m/s: about 1300 on one wheel. */

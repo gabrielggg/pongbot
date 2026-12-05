@@ -18,8 +18,9 @@ class TrainingTest {
         assertEquals(6, styles.size)
         for (style in styles) {
             val s = shot(style, 2.2)
-            if (style.kind == SpinKind.TOPSPIN) assertTrue("$style top wheel faster", s.top > s.bottom) else assertTrue("$style bottom wheel faster", s.bottom > s.top)
-            assertEquals(style.spinRatio, AimModel.spinRatio(s.top, s.bottom), 0.03)
+            // One wheel each: the top one for topspin, the bottom one for backspin
+            if (style.kind == SpinKind.TOPSPIN) assertTrue("$style top wheel only", s.top > 0 && s.bottom == 0) else assertTrue("$style bottom wheel only", s.bottom > 0 && s.top == 0)
+            assertEquals(style.spinRatio, AimModel.spinRatio(s.top, s.bottom), 1e-9)
             // Mid-table every style keeps its own arc
             assertEquals(style.launchDeg, s.launchDeg, 0.01)
         }
@@ -39,26 +40,65 @@ class TrainingTest {
     }
 
     @Test
-    fun beginnerBallsAreSlowerAndHigherThanAdvancedOnes() {
+    fun beginnerBallsAreSlowerHigherAndSpinLessThanAdvancedOnes() {
         for (kind in listOf(SpinKind.TOPSPIN, SpinKind.BACKSPIN)) {
             val beginner = shot(ShotStyle(kind, Level.BEGINNER), 2.4)
             val intermediate = shot(ShotStyle(kind, Level.INTERMEDIATE), 2.4)
             val advanced = shot(ShotStyle(kind, Level.ADVANCED), 2.4)
             assertTrue("$kind speeds", beginner.speed < intermediate.speed && intermediate.speed < advanced.speed)
             assertTrue("$kind arcs", beginner.launchDeg > intermediate.launchDeg && intermediate.launchDeg > advanced.launchDeg)
+            // The spin comes from the one wheel: the slower it turns, the less the ball spins
+            fun wheel(s: StyleShot) = maxOf(s.top, s.bottom)
+            assertTrue("$kind wheels", wheel(beginner) < wheel(intermediate) && wheel(intermediate) < wheel(advanced))
+            assertTrue("$kind beginner ${wheel(beginner)}, advanced ${wheel(advanced)}", wheel(beginner) < 0.9 * wheel(advanced))
         }
-        // Advanced backspin is bottom wheel only, like the tested short backspin
-        assertEquals(0, shot(ShotStyle(SpinKind.BACKSPIN, Level.ADVANCED), 2.0).top)
+        // Intermediate backspin at 1.96 m is about the tested short backspin: b600, launched 9° up (t500)
+        assertEquals(600.0, shot(ShotStyle(SpinKind.BACKSPIN, Level.INTERMEDIATE), 1.96).bottom.toDouble(), 25.0)
+    }
+
+    @Test
+    fun everyWheelIsOffOrFastEnoughToStart() {
+        // About 500 starts a wheel by itself: no training ball asks for less, even when test balls say the wheels are
+        // faster or slower than thought
+        var strong = Calibration()
+        repeat(20) { strong = strong.plus(TestBall(Wheels(600, 0), 0.0, 450.0, Landing.Spot(TablePoint(2.6, 0.0)))) }
+        var weak = Calibration()
+        repeat(20) { weak = weak.plus(TestBall(Wheels(1500, 0), 0.0, 450.0, Landing.Spot(TablePoint(1.9, 0.0)))) }
+        val strongModel = AimModel(strong)
+        assertTrue(strongModel.wheelSpeed()!!.fast > model.wheelSpeed()!!.fast * 1.15)
+        for (m in listOf(model, strongModel, AimModel(weak))) {
+            for (style in styles) {
+                for (depth in listOf(1.45, 1.6, 1.7, 1.8, 2.0, 2.3, Table.MAX_TARGET_DEPTH)) {
+                    for (lateral in listOf(-0.7, 0.0, 0.7)) {
+                        val s = m.styleShot(style, TablePoint(depth, lateral))!!
+                        assertTrue("$style at $depth, $lateral: B${s.top} b${s.bottom}", s.top == 0 || s.bottom == 0)
+                        assertTrue("$style at $depth, $lateral: B${s.top} b${s.bottom}", maxOf(s.top, s.bottom) >= Commands.START_PWM)
+                    }
+                }
+            }
+        }
+        // With faster wheels a short beginner ball keeps its wheel at 500 and is launched flatter, to come down on the spot
+        val style = ShotStyle(SpinKind.TOPSPIN, Level.BEGINNER)
+        val point = TablePoint(1.75, 0.0)
+        val short = strongModel.styleShot(style, point)!!
+        assertEquals(Commands.START_PWM, short.top)
+        assertTrue("${short.launchDeg}", short.launchDeg < style.launchDeg && short.reachable)
+        val aim = strongModel.aim(point, short.choice, 8)
+        assertEquals(short.launchDeg, aim.aboveLevelDeg, 0.3)
+        assertTrue("${aim.warnings}", aim.warnings.isEmpty())
     }
 
     @Test
     fun theWheelsAndHeightLandTheBallOnTheSpot() {
-        // The aim model, given the style's wheels, comes back with the style's launch angle
+        // The aim model, given the style's wheels, comes back with the style's launch angle, also for the slowest balls
+        // just past the net, which fly lower than their longest ball by 25° or more
         for (style in styles) {
-            for (point in listOf(TablePoint(1.85, -0.3), TablePoint(2.3, 0.4), TablePoint(2.6, 0.0))) {
+            for (point in listOf(TablePoint(1.66, 0.0), TablePoint(1.85, -0.3), TablePoint(2.3, 0.4), TablePoint(2.6, 0.0))) {
                 val s = model.styleShot(style, point)!!
                 val aim = model.aim(point, s.choice, 8)
-                assertEquals("$style at $point", s.launchDeg, aim.aboveLevelDeg, 0.3)
+                // Just past the net a slow ball goes only a few cm further per degree, so rounding the wheels to 5 moves
+                // the angle more there: half a degree is about a centimetre on the table
+                assertEquals("$style at $point", s.launchDeg, aim.aboveLevelDeg, if (point.depth < 1.7) 0.5 else 0.3)
                 assertTrue("$style at $point: ${aim.warnings}", aim.warnings.isEmpty())
             }
         }
@@ -68,13 +108,16 @@ class TrainingTest {
     fun shortSpotsGetTheSlowestBallLiftedOverTheNet() {
         val style = ShotStyle(SpinKind.TOPSPIN, Level.ADVANCED)
         val short = shot(style, 1.62)
-        assertEquals(ShotStyle.MIN_SPEED, short.speed, 1e-9)
+        // The slowest ball: its wheel at 500, the least that starts it, about 4.2 m/s
+        assertEquals(Commands.START_PWM, short.top)
+        assertEquals(model.wheelSpeed()!!.minSpeed(style.spinRatio), short.speed, 1e-9)
+        assertEquals(4.2, short.speed, 0.1)
         assertTrue("lifted: ${short.launchDeg}", short.launchDeg > style.launchDeg)
         assertTrue(short.reachable)
-        // Every style comes down about 20 to 25 cm past the net at the shortest; closer to the net is out of reach
+        // Every style comes down about 22 to 26 cm past the net at the shortest; closer to the net is out of reach
         for (s in styles) {
             val shortest = model.styleShortestDepth(s)!!
-            assertTrue("$s shortest $shortest", shortest in 1.55..1.63)
+            assertTrue("$s shortest $shortest", shortest in 1.57..1.66)
             val tooShort = model.styleShot(s, TablePoint(1.50, 0.0))!!
             assertFalse(tooShort.reachable)
             assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.50, 0.0), tooShort.choice, 8).warnings)
