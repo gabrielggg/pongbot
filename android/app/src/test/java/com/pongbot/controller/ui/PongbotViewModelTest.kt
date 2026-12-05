@@ -44,7 +44,7 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.7.0", state.robot.status.firmwareVersion)
+        assertEquals("3.7.1", state.robot.status.firmwareVersion)
         // Like the robot at power-on: nothing moves until it's calibrated at home
         assertEquals(false, state.robot.status.calibrated)
         assertTrue(state.needsCalibration)
@@ -209,8 +209,17 @@ class PongbotViewModelTest {
         // A save that names its ratio: 90° at 5/4 was t500 too
         val named = reload("""{"behind":0.1,"tiltGearRatio":1.25,"tests":[{"top":750,"bottom":0,"pan":0,"tilt":90.0,"landing":"spot","depth":2.5,"lateral":0}]}""")
         assertEquals(500.0, named.tests.single().tilt8, 0.05)
-        // Saves from before the tilt was measured carry the old default (level at t500): today's t400 replaces it
-        assertEquals(400, reload("""{"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
+        // Saves from before the tilt was measured carry the old default (level at t500): today's t406 replaces it
+        assertEquals(406, reload("""{"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
+        // So do saves from before the gun's rest was measured (level at t400, the rest at 53°)
+        val beforeRest = reload("""{"version":4,"behind":-0.25,"levelTilt":400,"restAngle":53.0,"tests":[]}""")
+        assertEquals(406, beforeRest.tilt.levelSteps)
+        assertEquals(null, beforeRest.tilt.restAngle)
+        assertEquals(60.0, beforeRest.tilt.restAngleShown, 0.05)
+        // ... while a t400 or 53° chosen in today's app stays
+        val chosen = reload("""{"version":5,"behind":-0.25,"levelTilt":400,"restAngle":53.0,"tests":[]}""")
+        assertEquals(400, chosen.tilt.levelSteps)
+        assertEquals(53.0, chosen.tilt.restAngle!!, 0.0)
         // A t500 chosen in today's app stays
         assertEquals(500, reload("""{"version":2,"behind":0.1,"levelTilt":500,"tests":[]}""").tilt.levelSteps)
         // ... and the old default robot place (10 cm behind the end line) moves to the measured one, 25 cm over the table

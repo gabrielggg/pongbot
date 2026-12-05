@@ -61,8 +61,8 @@ object BuiltInPresets {
 
     /**
      * Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. Long topspin isn't:
-     * like any untested wheels, the app works out its ball speed from the wheels (about 8.3 m/s for B1000 b0), which
-     * reaches the far end at about t484. Test balls tell the app how it really flies.
+     * like any untested wheels, the app works out its ball speed from the wheels (about 8.9 m/s for B1000 b0), which
+     * reaches the far end at about t491. Test balls tell the app how it really flies.
      */
     val shots = listOf(
         ShotPreset("Topspin", top = 750, bottom = 0, tilt = 500, builtIn = true, tested = true),
@@ -145,9 +145,17 @@ class PresetStore(context: Context) {
                 gunHeight = o.optDouble("gunHeight", Calibration.DEFAULT_GUN_HEIGHT),
                 tilt = TiltGeometry(
                     // Saves from before the tilt was measured carry the old default, t500, as if chosen
-                    levelSteps = o.optInt("levelTilt", TiltGeometry.DEFAULT_LEVEL_STEPS)
-                        .let { if (version < 2 && it == OLD_DEFAULT_LEVEL) TiltGeometry.DEFAULT_LEVEL_STEPS else it },
-                    restAngle = if (o.has("restAngle")) o.getDouble("restAngle") else null,
+                    // Saves carry the default of their day, as if chosen: t500, then t400 until the rest was measured
+                    levelSteps = o.optInt("levelTilt", TiltGeometry.DEFAULT_LEVEL_STEPS).let {
+                        when {
+                            version < 2 && it == OLD_DEFAULT_LEVEL -> TiltGeometry.DEFAULT_LEVEL_STEPS
+                            version < 5 && it == PREVIOUS_DEFAULT_LEVEL -> TiltGeometry.DEFAULT_LEVEL_STEPS
+                            else -> it
+                        }
+                    },
+                    // 53° was the rest angle before it was measured (60°): a save with it set takes the measured one
+                    restAngle = (if (o.has("restAngle")) o.getDouble("restAngle") else null)
+                        ?.takeUnless { version < 5 && abs(it - OLD_REST_ANGLE) < 0.5 },
                 ),
                 tests = (0 until tests.length()).mapNotNull { readTest(tests.getJSONObject(it), oldStepsPerDegree) },
             )
@@ -274,9 +282,11 @@ class PresetStore(context: Context) {
         const val KEY_CALIBRATION = "calibration"
         const val OLD_TILT_GEAR_RATIO = 64.0 / 21.0
         const val OLD_DEFAULT_LEVEL = 500
+        const val PREVIOUS_DEFAULT_LEVEL = 400
         const val OLD_DEFAULT_BEHIND = 0.10
         const val OLD_DEFAULT_GUN_LATERAL = 0.38
-        const val CALIBRATION_VERSION = 4
+        const val OLD_REST_ANGLE = 53.0
+        const val CALIBRATION_VERSION = 5
         const val KEY_DEVICE_ADDRESS = "device_address"
         const val KEY_DEVICE_NAME = "device_name"
     }
