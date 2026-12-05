@@ -309,13 +309,20 @@ static void toggleSteppersEnabled(void){
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Launcher wheels (DC motors on the PCA9685)                                                                                                             */
 /*                                                                                                                                                        */
-/* 'b' sets the bottom wheel (DC motor 1) and 'B' the top wheel (DC motor 2), from -4095 to 4095. Positive values turn a wheel the way it has always      */
-/* turned (IN2 driven, IN1 low); negative values turn it the opposite way (IN1 driven), for stronger spin. Topspin: top wheel faster than the bottom one; */
-/* backspin: the other way round. A motor that has to change direction is braked for DC_MOTOR_REVERSE_BRAKE_MS first, so the driver never has to reverse */
-/* a motor that is still spinning fast.                                                                                                                   */
+/* 'b' sets the bottom wheel (DC motor 1) and 'B' the top wheel (DC motor 2), from -2048 to 2048: DC_MOTOR_MAX_PWM keeps them at half power at most,      */
+/* since stronger makes the robot vibrate too much. Positive values turn a wheel the way it has always turned (IN2 driven, IN1 low); negative values turn */
+/* it the opposite way (IN1 driven), for stronger spin. Topspin: top wheel faster than the bottom one; backspin: the other way round. A motor that has to */
+/* change direction is braked for DC_MOTOR_REVERSE_BRAKE_MS first, so the driver never has to reverse a motor that is still spinning fast.                */
+/*                                                                                                                                                        */
+/* About 500 is the least that starts a wheel turning by itself. So a wheel asked for DC_MOTOR_KICK_UP_TO (650) or less from standstill (or after         */
+/* braking) gets DC_MOTOR_KICK_PWM for DC_MOTOR_KICK_MS first, to break it loose, and then drops to what it was asked for. The kick fits in the           */
+/* WHEEL_SPIN_UP_MS a shot program waits after changing the wheels, and the replies don't change: they say what the wheel was asked for.                  */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 #define DC_MOTOR_REVERSE_BRAKE_MS 500
+#define DC_MOTOR_KICK_UP_TO 650 //A wheel started at this speed or less gets a kick first: about 500 is the least that starts one by itself
+#define DC_MOTOR_KICK_PWM 800 //The kick...
+#define DC_MOTOR_KICK_MS 200 //...lasts this long, then the wheel drops to what it was asked for
 #define PCA9685_FULL_ON 4096 //An "on" time of 4096 sets the channel fully on
 
 struct DcMotor {
@@ -324,11 +331,13 @@ struct DcMotor {
     int16_t speed; //What the motor is set to now: -DC_MOTOR_MAX_PWM..DC_MOTOR_MAX_PWM, 0 = coasting
     int16_t pendingSpeed; //Applied when braking ends
     bool braking;
+    bool kicking; //Driven at DC_MOTOR_KICK_PWM to start it, until DC_MOTOR_KICK_MS after kickStart
     unsigned long brakeStart;
+    unsigned long kickStart;
 };
 
-static DcMotor bottom_wheel = {DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, 0, 0, false, 0};
-static DcMotor top_wheel = {DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, 0, 0, false, 0};
+static DcMotor bottom_wheel = {DC_MOTOR_1_IN1, DC_MOTOR_1_IN2, 0, 0, false, false, 0, 0};
+static DcMotor top_wheel = {DC_MOTOR_2_IN1, DC_MOTOR_2_IN2, 0, 0, false, false, 0, 0};
 
 static void writeDcMotor(uint8_t in1, uint8_t in2, int speed){
     if(speed > 0){
@@ -345,6 +354,23 @@ static void writeDcMotor(uint8_t in1, uint8_t in2, int speed){
     }
 }
 
+static bool needsKick(long speed){
+    return speed != 0 && speed >= -DC_MOTOR_KICK_UP_TO && speed <= DC_MOTOR_KICK_UP_TO;
+}
+
+//Starts a motor from standstill: a slow speed gets a kick first, to break the wheel loose
+static void startDcMotor(DcMotor &motor, int speed, unsigned long now){
+    motor.speed = speed;
+    motor.kicking = needsKick(speed);
+    if(motor.kicking){
+        motor.kickStart = now;
+        writeDcMotor(motor.in1, motor.in2, speed > 0 ? DC_MOTOR_KICK_PWM : -DC_MOTOR_KICK_PWM);
+    }
+    else{
+        writeDcMotor(motor.in1, motor.in2, speed);
+    }
+}
+
 //Returns true if the motor has to brake before it can turn the new way
 static bool setDcMotorSpeed(DcMotor &motor, long speed){
     speed = constrain(speed, -DC_MOTOR_MAX_PWM, DC_MOTOR_MAX_PWM);
@@ -356,20 +382,33 @@ static bool setDcMotorSpeed(DcMotor &motor, long speed){
         pca.setPWM(motor.in1, PCA9685_FULL_ON, 0); //Both inputs on: the driver brakes the motor
         pca.setPWM(motor.in2, PCA9685_FULL_ON, 0);
         motor.braking = true;
+        motor.kicking = false;
         motor.brakeStart = millis();
         motor.pendingSpeed = speed;
         motor.speed = 0;
         return true;
     }
-    motor.speed = speed;
-    writeDcMotor(motor.in1, motor.in2, speed);
+    if(motor.speed == 0){
+        startDcMotor(motor, speed, millis());
+    }
+    else if(motor.kicking && needsKick(speed)){
+        motor.speed = speed; //Still being kicked loose: drops to the new speed when the kick ends
+    }
+    else{
+        motor.kicking = false;
+        motor.speed = speed;
+        writeDcMotor(motor.in1, motor.in2, speed);
+    }
     return false;
 }
 
 static void updateDcMotor(DcMotor &motor, unsigned long now){
     if(motor.braking && now - motor.brakeStart >= DC_MOTOR_REVERSE_BRAKE_MS){
         motor.braking = false;
-        motor.speed = motor.pendingSpeed;
+        startDcMotor(motor, motor.pendingSpeed, now); //Braked to a standstill
+    }
+    else if(motor.kicking && now - motor.kickStart >= DC_MOTOR_KICK_MS){
+        motor.kicking = false;
         writeDcMotor(motor.in1, motor.in2, motor.speed);
     }
 }
@@ -388,6 +427,7 @@ static void stopDcMotors(void){
     DcMotor *wheels[2] = {&bottom_wheel, &top_wheel};
     for(uint8_t i = 0; i < 2; i++){
         wheels[i]->braking = false;
+        wheels[i]->kicking = false;
         wheels[i]->speed = 0;
         writeDcMotor(wheels[i]->in1, wheels[i]->in2, 0);
     }

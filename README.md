@@ -225,7 +225,7 @@ Shot 2 1/1. Turret stop: 1609 ms
 Between two shots:
 
 1. After the last ball of a shot, the robot waits 250 ms for the ball to clear, then moves pan and tilt to the next shot. The turret waits until they've stopped.
-2. If the next shot has different wheel speeds, the wheels are changed at the same time, and its first ball waits 1 s for them to get up to speed. If a wheel has to change direction, it brakes for 500 ms first, so the wait is 1.5 s.
+2. If the next shot has different wheel speeds, the wheels are changed at the same time, and its first ball waits 1 s for them to get up to speed. If a wheel has to change direction, it brakes for 500 ms first, so the wait is 1.5 s. A slow wheel's 0.2 s kick-start (see [Launcher wheels](#launcher-wheels-and-spin-b-b)) fits in that wait.
 
 So the first ball after a change of place or spin comes later than the time per ball. The balls within a shot keep the rhythm, and shots with the same wheel speeds don't wait for the wheels.
 
@@ -307,9 +307,10 @@ Speeds and directions take effect straight away. Send `U` to keep them after a r
 
 - Positive values turn a wheel the way it has always turned. Negative values turn it the opposite way.
 - When a wheel has to change direction, it's braked for 500 ms first, then started the other way. A new speed sent during those 500 ms is applied when the braking ends.
+- About 500 is the least that starts a wheel turning by itself. So a wheel asked for 650 or less from standstill (or after braking to change direction) gets 800 for 0.2 s first to break it loose, then drops to the speed asked for. A wheel that's already turning changes speed straight away. During the kick, another speed of 650 or less waits for the kick to end, while 0 or more than 650 applies at once.
 - Values outside −2048 to 2048 are clamped, and a shot asking for more is refused.
 - The wheels are off at every power-on, and their speeds aren't saved.
-- Replies: `Top motor: 750`, or `Bottom motor: -300 (braking first)` when the wheel has to change direction.
+- Replies: `Top motor: 750`, or `Bottom motor: -300 (braking first)` when the wheel has to change direction. They give the speed asked for, kick-start or not, and so does the status report.
 
 The speed difference between the wheels gives the ball its spin:
 
@@ -443,6 +444,9 @@ In `panTiltMount.cpp`:
 | `SERIAL_COMMAND_IDLE_MS` | 50 | A command without a line ending ends once nothing more has arrived for this long |
 | `PCA9685_PWM_FREQUENCY` | 1000 | DC motor PWM frequency in Hz |
 | `DC_MOTOR_REVERSE_BRAKE_MS` | 500 | How long a wheel brakes before it changes direction |
+| `DC_MOTOR_KICK_UP_TO` | 650 | A wheel started from standstill at this speed or less gets a kick first (about 500 is the least that starts one by itself) |
+| `DC_MOTOR_KICK_PWM` | 800 | The kick that starts a slow wheel |
+| `DC_MOTOR_KICK_MS` | 200 | How long the kick lasts before the wheel drops to its speed |
 
 ## How the code works
 
@@ -453,7 +457,7 @@ In `panTiltMount.cpp`:
 | `panTiltMount.cpp` | Everything else |
 | `dcmotorspwm.ino`, `noreverseandspintest.ino` | Separate DC motor test programs (see [Test sketches](#test-sketches)) |
 
-The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, updates the feeding, and restarts a wheel that has finished braking.
+The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, updates the feeding, restarts a wheel that has finished braking, and drops a kick-started wheel to its speed.
 
 The functions in `panTiltMount.cpp`, by section:
 
@@ -513,7 +517,8 @@ The functions in `panTiltMount.cpp`, by section:
 
 - `handleWheelCommand(motor, speed)`: the `B` and `b` commands.
 - `setDcMotorSpeed(motor, speed)`: sets a wheel's speed and direction. Brakes the wheel first if it has to change direction.
-- `updateDcMotor(motor, now)`: starts a braked wheel the new way once the 500 ms are over.
+- `startDcMotor(motor, speed, now)`: starts a wheel from standstill. A speed of 650 or less (`needsKick`) gets 800 for 0.2 s first.
+- `updateDcMotor(motor, now)`: starts a braked wheel the new way once the 500 ms are over, and ends a kick after 0.2 s.
 - `writeDcMotor(in1, in2, speed)`: drives the two PCA9685 channels of a motor for a speed and direction.
 - `dcMotorTarget(motor)`: the speed a wheel is set to, for the status report.
 - `stopDcMotors()`: turns all three DC motor outputs off.
