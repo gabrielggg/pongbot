@@ -58,10 +58,11 @@ object BuiltInPresets {
         DrillPreset("Footwork", ProgramSpec(1, 1, 1, 1.0), builtIn = true),
     )
 
-    /** Topspin and backspin are the settings tested on the robot. */
+    /** Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. */
     val shots = listOf(
         ShotPreset("Topspin", top = 750, bottom = 0, tilt = 500, builtIn = true, tested = true),
         ShotPreset("Backspin", top = 500, bottom = 600, tilt = 450, builtIn = true, tested = true),
+        ShotPreset("Short backspin", top = 0, bottom = 600, tilt = 500, builtIn = true, tested = true),
         ShotPreset("No spin", top = 600, bottom = 600, tilt = null, builtIn = true),
     )
 }

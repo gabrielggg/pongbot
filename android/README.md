@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-1.3-debug.apk`](apk/pongbot-1.3-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.3-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-1.4-debug.apk`](apk/pongbot-1.4-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.4-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -49,10 +49,14 @@ A program of up to 16 targets anywhere on the player's half. Each target has its
 
 Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that depends on the spin:
 
-- The starting point is your tested shots. Topspin (`B750 b0`) with the gun level (`t400`) bounced 2.03 m from the robot's end line, 66 cm past the net, measured frame by frame from your video. Backspin (`B500 b600 t450`) lands about 15 cm before the far end.
-- The rest comes from a flight model of a table tennis ball with gravity, air drag and spin, launched from the gun where it really is: 34 cm above the table, 25 cm over it from the end line, 38 cm right of the center line (as the player sees it), level at `t400` (37° up from its rest). From each tested shot the app works out the ball speed (about 8.9 m/s for the topspin) and how far it flies at every other tilt. The topspin at `t500` comes out at about 2.87 m, just past the far end, which matches the earlier "almost at the edge". A shot without a tested tilt starts between the two.
-- Before any test balls, topspin goes to the far end at about `t471` and mid-table at about `t426`; backspin mid-table at about `t410`. A degree of tilt is 10.8 steps.
-- A ball can only come down so steeply. Tilted lower, it hits the net: the tested topspin reaches down to about 1.84 m from the robot's end line (47 cm past the net), the backspin to about 1.88 m. When you pick a target, the table shades what its spin can't reach, and a target in that band gets a warning. For shorter balls, save a slower shot in the Spin tab (lower wheel speeds) and use it for the short targets: it gets its own flight from the same model, and its own test balls.
+- The starting point is your tested shots, measured frame by frame from your videos, in metres from the robot's end line:
+  - Topspin (`B750 b0`) with the gun level (`t400`) bounced 2.03 m out, 66 cm past the net.
+  - Backspin (`B500 b600 t450`), the long ball, bounced 2.2 m out (seven balls, 2.0 to 2.3 m), 83 cm past the net and 54 cm before the far end.
+  - Short backspin (`B0 b600 t500`) bounced 1.96 m out (three balls, 1.93 to 1.97 m), 59 cm past the net.
+  - The backspin videos were filmed from low behind the robot, which sees the player's half almost edge-on, so those two spots are good to about 10 to 15 cm. The player's half of your table also looks about 1.5° higher than the robot's half (its far end about 4 cm up), and the measurement allows for that. A few test balls take care of the rest.
+- The rest comes from a flight model of a table tennis ball with gravity, air drag and spin, launched from the gun where it really is: 34 cm above the table, 25 cm over it from the end line, 38 cm right of the center line (as the player sees it), level at `t400` (37° up from its rest). From each tested shot the app works out the ball speed (about 8.9 m/s for the topspin, 6.7 for the backspin, 5 for the short backspin) and how far it flies at every other tilt. The flight times this gives match the videos: about a third of a second for the backspin and 0.39 s for the short backspin. The topspin at `t500` comes out at about 2.87 m, just past the far end, which matches the earlier "almost at the edge". A shot without a tested tilt starts between the two tested shots nearest in spin.
+- Before any test balls, topspin goes to the far end at about `t471` and mid-table at about `t426`; backspin mid-table at about `t455` and to the far end at about `t512`; short backspin half a metre past the net (1.9 m) at about `t496`. A degree of tilt is 10.8 steps. The slow short backspin moves only about 4 cm per degree, so it can't reach the far end within the app's limits: use the other shots there.
+- A ball can only come down so steeply. Tilted lower, it hits the net: the tested topspin reaches down to about 1.84 m from the robot's end line (47 cm past the net), the backspin to about 1.81 m and the slower short backspin to about 1.70 m (33 cm past the net). When you pick a target, the table shades what its spin can't reach, and a target in that band gets a warning. For short balls use **Short backspin**, or save a slower shot of your own in the Spin tab (lower wheel speeds): it gets its own flight from the same model, and its own test balls.
 - Pan's home points at the middle of the far end, so pan turns from there, from where the gun really is. `p400` is about 10.6°.
 - These are estimates until you fire **test balls**. Pick a target, tap **Fire a test ball here**, and when the ball is out, tap where it landed (or **In the net** or **Went long**). The robot fires exactly one ball and stops.
 - Each mark corrects the flight model for that pair of wheel speeds, and left and right for all of them. The nearer a test ball landed to a target, the more it counts there, so test the long and the short end of each spin you use. A few balls per spin are usually enough. The picked target shows its test balls as small rings.
@@ -61,7 +65,7 @@ Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that
   - **Gun level at:** the tilt that makes the gun level, `t400` on pongbot.
   - **Gun at rest:** the gun's angle at power-on, which is home: 53° on pongbot. It comes from the tilt gear ratio in the app and firmware (measured: 400 steps turn the gun 37°). Set it here if you measure something else.
   - **Gun height:** above the table, 34 cm.
-  - **Gun across the table:** from the center line as the player sees it, 38 cm right on pongbot (it sits in a corner of its end).
+  - **Gun across the table:** from the center line as the player sees it: 38 cm right when pongbot sits in a corner of its end, as in the topspin video. In the backspin videos it stood near the middle, about 10 cm right. Set it to where the robot is: pan aims from there.
   - **Pan's home points at:** the middle of the far end (pongbot's `p0`), or straight ahead.
   - **Gun behind the end line:** where the ball leaves the gun: −25 cm on pongbot, meaning 25 cm over the table.
   - Test balls are kept in steps, so changing these keeps them. Only the flight model's starting guess changes.
@@ -81,7 +85,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
 - **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
 - **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`).
-- **Shots:** **Topspin** (`B750 b0 t500`) and **Backspin** (`B500 b600 t450`) are the tested settings. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
+- **Shots:** **Topspin** (`B750 b0 t500`), **Backspin** (`B500 b600 t450`, a long ball) and **Short backspin** (`B0 b600 t500`) are the tested settings. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 
 ### Aim
 

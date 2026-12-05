@@ -47,6 +47,20 @@ class FlightTest {
     }
 
     @Test
+    fun theMeasuredShortBackspinShot() {
+        // B0 b600 at t500 (9.25° up) from the gun as it stands now, 25 cm over the table: the video's balls bounced
+        // 1.96 m from the robot's end line, 1.71 m from the gun
+        val netNow = Table.NET - 0.25
+        assertEquals(-0.3, Flight.spinFor(0, 600), 1e-12)
+        val speed = Flight.speedFor(-0.3, 9.25, height, netNow, 1.71)!!
+        assertEquals(5.0010, speed, 0.01)
+        // Strong backspin floats: 2° less tilt is only 9 cm shorter, and 3° up still finds the net
+        assertEquals(1.6208, Flight.landing(speed, -0.3, 7.25, height, netNow)!!, 0.003)
+        assertEquals(1.7975, Flight.landing(speed, -0.3, 11.25, height, netNow)!!, 0.003)
+        assertNull(Flight.landing(speed, -0.3, 3.0, height, netNow))
+    }
+
+    @Test
     fun noSpeedLandsAShotAimedIntoTheTable() {
         assertNull(Flight.speedFor(0.3, -30.0, height, net, 2.69))
     }

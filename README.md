@@ -312,7 +312,7 @@ Speeds and directions take effect straight away. Send `U` to keep them after a r
 The speed difference between the wheels gives the ball its spin:
 
 - **Topspin:** the top wheel turns faster than the bottom one. Tested: `B750 b0 t500` (the gun about 9° up) lands near the far end; with the gun level, `t400`, it bounces about 2.03 m from the robot's end line, 66 cm past the net (measured from video).
-- **Backspin:** the bottom wheel turns faster than the top one. Tested: `B500 b600 t450` (about 5° up).
+- **Backspin:** the bottom wheel turns faster than the top one. Tested from video: `B500 b600 t450` (about 5° up) bounces about 2.2 m from the robot's end line, 83 cm past the net: a long ball. `B0 b600 t500` (about 9° up, bottom wheel only, strong backspin) bounces about 1.96 m out, 59 cm past the net: a short ball.
 - **Stronger spin:** turn the slower wheel backwards, for example `B750 b-300`. The ball comes out slower but spins more.
 
 The bigger the difference between the two wheels, the more spin. The faster both turn, the faster the ball. `t` sets the height of the shot (see [Tilt](#tilt-t)).

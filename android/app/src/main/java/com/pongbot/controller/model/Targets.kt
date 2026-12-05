@@ -134,6 +134,7 @@ object BuiltInTargets {
 
     private val topspin = spin("Topspin")
     private val backspin = spin("Backspin")
+    private val shortBackspin = spin("Short backspin")
     private val noSpin = spin("No spin")
 
     private fun program(seconds: Double, vararg spots: Triple<TablePoint, SpinChoice, Int>) = TargetProgram(
@@ -153,8 +154,8 @@ object BuiltInTargets {
             "Short, then long",
             program(
                 2.5,
-                // As short as the tested backspin reaches before the net stops it (about 1.93 m)
-                Triple(at(1.95, 0.0), backspin, 1),
+                // Half a metre past the net: the short backspin, measured from video at 1.96 m with t500
+                Triple(at(1.90, 0.0), shortBackspin, 1),
                 Triple(at(Table.LONG, Table.SIDE), topspin, 1),
                 Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
             ),
