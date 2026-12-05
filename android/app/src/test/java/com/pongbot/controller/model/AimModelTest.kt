@@ -83,25 +83,40 @@ class AimModelTest {
     }
 
     @Test
-    fun theLongTopspinPresetStartsAtTheFarEnd() {
+    fun theLongTopspinPresetReachesTheFarEndNearItsTilt() {
         val model = AimModel(Calibration())
         val longTopspin = SpinChoice.of(BuiltInPresets.shots.first { it.name == "Long topspin" })
-        // Not tested yet: its tilt is taken to land long, which fits about 8.4 m/s, scaled from the one-wheel shots
-        assertEquals(480, model.aim(longCenter, longTopspin, 8).tiltSteps)
-        assertEquals(8.4, model.depthFit(longTopspin, 2.3, 8).speed!!, 0.2)
+        // Not tested: its ball speed comes from its wheels, about 8.3 m/s, which reaches the far end near its t480
+        val far = model.aim(longCenter, longTopspin, 8)
+        assertFalse(far.tested)
+        assertEquals(8.35, far.speed!!, 0.1)
+        assertTrue("far end at ${far.tiltSteps}", far.tiltSteps in 474..494)
         val mid = model.aim(TablePoint(Table.MID, 0.0), longTopspin, 8).tiltSteps
         assertTrue("mid-table at $mid", mid in 420..445)
     }
 
     @Test
-    fun wheelsWithoutATiltStartBetweenTheTestedShots() {
+    fun wheelsWithoutATestedShotGetTheirSpeedFromTheWheels() {
         val model = AimModel(Calibration())
-        val tilt = model.aim(longCenter, noSpin, 8).tiltSteps
-        // No spin is between the tested topspin and backspin, much nearer the backspin
-        val top = model.aim(longCenter, topspin, 8).tiltSteps
-        val back = model.aim(longCenter, backspin, 8).tiltSteps
-        assertTrue("no spin starts at $tilt, between $top and $back", tilt in (minOf(top, back) + 1) until maxOf(top, back))
-        assertTrue("nearer the backspin", abs(tilt - back) < abs(tilt - top))
+        // Fitted to the three tested shots: the faster wheel gives about 0.0083 m/s per unit, the slower about 0.0037
+        val wheels = model.wheelSpeed()!!
+        assertEquals(0.0083, wheels.fast, 0.0003)
+        assertEquals(0.0037, wheels.slow, 0.0003)
+        // ... which gives the tested shots' own speeds back, near enough
+        assertEquals(model.depthFit(topspin, 2.0, 8).speed!!, wheels.speedOf(750, 0)!!, 0.15)
+        assertEquals(model.depthFit(backspin, 2.0, 8).speed!!, wheels.speedOf(500, 600)!!, 0.15)
+        assertEquals(model.depthFit(shortBackspin, 2.0, 8).speed!!, wheels.speedOf(0, 600)!!, 0.15)
+        // No spin with both wheels at 600: about 7.3 m/s, mid-table at about t432
+        val none = model.aim(TablePoint(Table.MID, 0.0), noSpin, 8)
+        assertFalse(none.tested)
+        assertEquals(7.25, none.speed!!, 0.1)
+        assertEquals(432.0, none.tiltSteps.toDouble(), 3.0)
+        // A wheel turned backwards slows the ball; a ball too slow to work out has no speed
+        assertTrue(wheels.speedOf(750, -300)!! < wheels.speedOf(750, 0)!!)
+        assertEquals(null, wheels.speedOf(200, 0))
+        // Faster wheels need less tilt for the same spot
+        val faster = SpinChoice("Faster topspin", 900, 0, null)
+        assertTrue(model.aim(longCenter, faster, 8).tiltSteps < model.aim(longCenter, topspin, 8).tiltSteps)
     }
 
     @Test
@@ -308,7 +323,8 @@ class AimModelTest {
 
     @Test
     fun staysWithinTheRobotsReach() {
-        val far = SpinChoice("Odd", 760, 0, 2990)
+        // Wheels too slow to work out a speed for start from their preset's tilt, here near the top of the range
+        val far = SpinChoice("Odd", 200, 0, 2990)
         val aim = AimModel(Calibration()).aim(TablePoint(Table.MAX_TARGET_DEPTH, -0.7), far, 8)
         assertTrue(abs(aim.tiltSteps) <= 3000 && abs(aim.panSteps) <= 3000)
         assertTrue(AimWarning.OUT_OF_REACH in aim.warnings)

@@ -117,6 +117,10 @@ data class Aim(
     val warnings: List<AimWarning> = emptyList(),
     /** The gun's angle above level (negative: below). */
     val aboveLevelDeg: Double = 0.0,
+    /** These wheels have a tested shot. False: their flight starts from the ball speed worked out from the wheels. */
+    val tested: Boolean = true,
+    /** The ball speed the flight model gives these wheels, in m/s, if it has one. */
+    val speed: Double? = null,
 )
 
 /** Pan correction learned from test balls: pan angle = scale × direction to the target + offset. */
@@ -138,6 +142,8 @@ class DepthFit(
     private val curve: FlightCurve?,
     private val a: Double,
     private val k: Double,
+    /** The start is a tested shot with these wheels. False: worked out from their wheel speeds, or a guess. */
+    val fromTestedShot: Boolean = true,
 ) {
     val usesFlightModel: Boolean get() = curve != null
 
@@ -168,13 +174,30 @@ class DepthFit(
 }
 
 /**
+ * Ball speed from the launcher wheels: [fast] m/s per wheel unit of the faster wheel, plus [slow] per unit of the slower
+ * one (negative when it turns backwards, which slows the ball).
+ */
+data class WheelSpeed(val fast: Double, val slow: Double) {
+    /** The ball speed for these wheels, or null if they can't launch a ball worth working out. */
+    fun speedOf(top: Int, bottom: Int): Double? {
+        val faster = maxOf(top, bottom)
+        if (faster <= 0) return null
+        val speed = fast * faster + slow * minOf(top, bottom)
+        return speed.takeIf { it >= Flight.MIN_SPEED }
+    }
+}
+
+/**
  * Works out pan and tilt for any spot on the player's half.
  *
  * Pan points the robot at the spot. Tilt sets how far the ball flies. That distance depends on the wheels, so each
  * pair of wheel speeds gets its own line of distance against tilt:
  *  - It starts at the shots measured from video, as metres from the robot's end line: Topspin (B750 b0) at t500
- *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m. Other wheels
- *    start from their preset's tilt (taken to land long), or between the two tested shots nearest in spin.
+ *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m.
+ *  - Any other wheels get a ball speed from their wheel speeds ([wheelSpeed]): fitted to the tested shots, the faster
+ *    wheel gives about 0.0083 m/s per unit and the slower one about 0.0037 (B1000 b0 about 8.3 m/s, B600 b600 about
+ *    7.3). They start from the tilt that sends that ball mid-table. Wheels too slow for that start from their preset's
+ *    tilt (taken to land long), or between the two tested shots nearest in spin.
  *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t400
  *    is level, so t500 is about 9° up and t450 about 5° up), it finds the ball speed that lands the tested shot there
  *    (about 6.2 m/s for the topspin, 6.9 for the backspin, 5.1 for the short backspin), then how far that ball flies
@@ -241,6 +264,8 @@ class AimModel(private val calibration: Calibration) {
             depth.tests,
             warnings,
             aboveLevelDeg = calibration.tilt.aboveLevel(tiltSteps.toDouble(), stepMode),
+            tested = depth.fromTestedShot,
+            speed = depth.speed,
         )
     }
 
@@ -296,7 +321,7 @@ class AimModel(private val calibration: Calibration) {
             k = k.coerceIn(minK, maxK)
             a = (r0 - s01 * k) / s00
         }
-        return DepthFit(anchor, landed, levelDeg, curve, a, k)
+        return DepthFit(anchor, landed, levelDeg, curve, a, k, start.tested)
     }
 
     /**
@@ -309,6 +334,86 @@ class AimModel(private val calibration: Calibration) {
         val model = probe.rangeAt(maxOf(0.0, limit)) - calibration.behindEndLine
         val landed = calibration.testsWith(spin.wheels).mapNotNull { it.landedDepth() }.minOrNull()
         return if (landed != null) minOf(model, landed) else model
+    }
+
+    /**
+     * How fast the wheels send the ball, fitted to the tested shots as this calibration sees them: the faster wheel
+     * counts [WheelSpeed.fast] m/s per wheel unit, the slower one [WheelSpeed.slow]. Null if the tested shots can't say.
+     */
+    fun wheelSpeed(): WheelSpeed? = synchronized(wheelSpeeds) {
+        val key = GeometryKey(calibration.gunHeight, calibration.behindEndLine, calibration.gunLateral, levelDeg, tiltPerDeg8)
+        wheelSpeeds.getOrPut(key) { WheelSpeedEntry(fitWheelSpeed()) }.speed
+    }
+
+    private fun fitWheelSpeed(): WheelSpeed? {
+        val netDistance = Table.NET + calibration.behindEndLine
+        if (netDistance <= 0.2) return null
+        // Each tested shot's speed from the flight model, against its faster and slower wheel
+        val rows = TESTED.mapNotNull { shot ->
+            val angle = shot.tiltSteps / tiltPerDeg8 - levelDeg
+            Flight.speedFor(Flight.spinFor(shot.top, shot.bottom), angle, calibration.gunHeight, netDistance, calibration.rangeTo(shot.landing))
+                ?.let { Triple(maxOf(shot.top, shot.bottom).toDouble(), minOf(shot.top, shot.bottom).toDouble(), it) }
+        }
+        if (rows.size < 2) return null
+        // Least squares for speed = fast × faster wheel + slow × slower wheel
+        var s00 = 0.0
+        var s01 = 0.0
+        var s11 = 0.0
+        var r0 = 0.0
+        var r1 = 0.0
+        for ((faster, slower, speed) in rows) {
+            s00 += faster * faster
+            s01 += faster * slower
+            s11 += slower * slower
+            r0 += faster * speed
+            r1 += slower * speed
+        }
+        val det = s00 * s11 - s01 * s01
+        var fast = if (abs(det) > 1e-9) (r0 * s11 - r1 * s01) / det else r0 / s00
+        var slow = if (abs(det) > 1e-9) (s00 * r1 - s01 * r0) / det else 0.0
+        // The slower wheel can't count for more than the faster one, nor slow the ball down
+        if (slow < 0 || slow > fast) {
+            slow = slow.coerceIn(0.0, maxOf(0.0, fast))
+            fast = (r0 - s01 * slow) / s00
+        }
+        return if (fast > 0) WheelSpeed(fast, slow) else null
+    }
+
+    /**
+     * Where a pair of wheels without a tested shot starts: the tilt that sends a ball at [speed] to the middle of the
+     * table, or, if it can't fly that far, its longest ball.
+     */
+    private fun anchorFromSpeed(spin: SpinChoice, speed: Double): Anchor? = synchronized(speedAnchors) {
+        val key = SpeedAnchorKey(spin.top, spin.bottom, GeometryKey(calibration.gunHeight, calibration.behindEndLine, calibration.gunLateral, levelDeg, tiltPerDeg8))
+        speedAnchors.getOrPut(key) { SpeedAnchorEntry(searchAnchor(spin, speed)) }.anchor
+    }
+
+    private fun searchAnchor(spin: SpinChoice, speed: Double): Anchor? {
+        val netDistance = Table.NET + calibration.behindEndLine
+        if (netDistance <= 0.2) return null
+        val s = Flight.spinFor(spin.top, spin.bottom)
+        val mid = TablePoint(Table.MID, 0.0)
+        val target = calibration.rangeTo(mid)
+        fun range(deg: Double) = Flight.landing(speed, s, deg, calibration.gunHeight, netDistance)
+        var longest: Pair<Double, Double>? = null
+        var previous = SPEED_SEARCH_FROM_DEG - SPEED_SEARCH_STEP_DEG
+        var deg = SPEED_SEARCH_FROM_DEG
+        while (deg <= SPEED_SEARCH_TO_DEG) {
+            val r = range(deg)
+            if (r != null && r >= target) {
+                var lo = previous
+                var hi = deg
+                repeat(30) {
+                    val m = (lo + hi) / 2
+                    if ((range(m) ?: 0.0) >= target) hi = m else lo = m
+                }
+                return Anchor((hi + levelDeg) * tiltPerDeg8, mid)
+            }
+            if (r != null && r > (longest?.second ?: 0.0)) longest = deg to r
+            previous = deg
+            deg += SPEED_SEARCH_STEP_DEG
+        }
+        return longest?.let { (d, r) -> Anchor((d + levelDeg) * tiltPerDeg8, TablePoint(r - calibration.behindEndLine, calibration.gunLateral)) }
     }
 
     private fun flightCurve(spin: SpinChoice, anchorAboveLevel: Double, anchorRange: Double): FlightCurve? {
@@ -365,11 +470,14 @@ class AimModel(private val calibration: Calibration) {
     private fun TestBall.landedDepth(): Double? = (landing as? Landing.Spot)?.point?.depth
 
     /** The shot a pair of wheels' flight is worked out from: its tilt (steps at 1/8) and where it landed. */
-    private data class Anchor(val tiltSteps8: Double, val landing: TablePoint)
+    private data class Anchor(val tiltSteps8: Double, val landing: TablePoint, val tested: Boolean = false)
 
     private fun anchorFor(spin: SpinChoice, stepMode: Int): Anchor {
-        TESTED.firstOrNull { it.top == spin.top && it.bottom == spin.bottom }?.let { return Anchor(it.tiltSteps.toDouble(), it.landing) }
-        // A preset's tilt is in steps of the current step mode, like the 't' moves that apply it; taken to land long
+        TESTED.firstOrNull { it.top == spin.top && it.bottom == spin.bottom }?.let { return Anchor(it.tiltSteps.toDouble(), it.landing, tested = true) }
+        // Other wheels: the ball speed they should give, from the tested shots, and the tilt that sends it mid-table
+        wheelSpeed()?.speedOf(spin.top, spin.bottom)?.let { speed -> anchorFromSpeed(spin, speed)?.let { return it } }
+        // Wheels too slow for that. A preset's tilt is in steps of the current step mode, like the 't' moves that apply
+        // it; taken to land long
         spin.tilt?.let { return Anchor(it * 8.0 / stepMode, TablePoint(Table.LONG, 0.0)) }
         // Between the two tested shots whose spin is either side of this one
         val sorted = TESTED.sortedBy { spinRatio(it.top, it.bottom) }
@@ -436,6 +544,30 @@ class AimModel(private val calibration: Calibration) {
         )
 
         private class CurveEntry(val curve: FlightCurve?)
+
+        private data class GeometryKey(
+            val height: Double,
+            val behind: Double,
+            val lateral: Double,
+            val levelDeg: Double,
+            val stepsPerDeg: Double,
+        )
+
+        private class WheelSpeedEntry(val speed: WheelSpeed?)
+
+        private val wheelSpeeds = HashMap<GeometryKey, WheelSpeedEntry>()
+
+        private data class SpeedAnchorKey(val top: Int, val bottom: Int, val geometry: GeometryKey)
+
+        private class SpeedAnchorEntry(val anchor: Anchor?)
+
+        private val speedAnchors = object : LinkedHashMap<SpeedAnchorKey, SpeedAnchorEntry>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SpeedAnchorKey, SpeedAnchorEntry>?) = size > 64
+        }
+
+        private const val SPEED_SEARCH_FROM_DEG = -10.0
+        private const val SPEED_SEARCH_TO_DEG = 45.0
+        private const val SPEED_SEARCH_STEP_DEG = 0.5
 
         /** Flight curves take a few milliseconds each: keep the recent ones. */
         private val curves = object : LinkedHashMap<CurveKey, CurveEntry>(16, 0.75f, true) {

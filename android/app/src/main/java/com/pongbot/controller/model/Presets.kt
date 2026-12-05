@@ -59,9 +59,9 @@ object BuiltInPresets {
     )
 
     /**
-     * Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. Long topspin is a
-     * guess from them: the two one-wheel shots came out at about 0.0084 m/s per wheel unit, so B1000 b0 should fly at
-     * about 8.4 m/s and reach the far end at about t480. Test balls tell the app how it really flies.
+     * Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. Long topspin isn't:
+     * like any untested wheels, the app works out its ball speed from the wheels (about 8.3 m/s for B1000 b0), which
+     * reaches the far end at about t484. Test balls tell the app how it really flies.
      */
     val shots = listOf(
         ShotPreset("Topspin", top = 750, bottom = 0, tilt = 500, builtIn = true, tested = true),

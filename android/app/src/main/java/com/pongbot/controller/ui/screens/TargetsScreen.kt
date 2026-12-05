@@ -241,8 +241,12 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
                     AimValue("Tilt", "${formatSteps(aim.tiltSteps.toLong())} steps", formatLevel(aim.aboveLevelDeg), Modifier.weight(1f))
                 }
                 Text(
-                    if (aim.depthTests == 0) {
-                        "Height worked out from the tested shots. A test ball shows how close it is."
+                    if (aim.depthTests == 0 && aim.tested) {
+                        "Height worked out from the tested shot with these wheels. A test ball shows how close it is."
+                    } else if (aim.depthTests == 0) {
+                        "No tested shot with these wheels yet: height worked out from the ball speed they should give" +
+                            (aim.speed?.let { String.format(Locale.US, " (about %.1f m/s)", it) } ?: "") +
+                            ", estimated from the tested shots. A test ball shows how close it is."
                     } else {
                         "Height learned from ${aim.depthTests} test ${if (aim.depthTests == 1) "ball" else "balls"} with these wheels."
                     },
