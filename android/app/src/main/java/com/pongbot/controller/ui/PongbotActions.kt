@@ -2,6 +2,7 @@ package com.pongbot.controller.ui
 
 import com.pongbot.controller.model.DrillPreset
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.ShotStyle
 import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.robot.Axis
@@ -23,6 +24,8 @@ interface PongbotActions {
     fun selectTarget(id: Long?) {}
     fun moveTarget(id: Long, point: TablePoint, finished: Boolean) {}
     fun setTargetSpin(id: Long, spin: ShotPreset) {}
+    fun setTargetStyle(id: Long, style: ShotStyle) {}
+    fun setTargetManual(id: Long) {}
     fun setTargetBalls(id: Long, balls: Int) {}
     fun reorderTarget(id: Long, delta: Int) {}
     fun deleteTarget(id: Long) {}

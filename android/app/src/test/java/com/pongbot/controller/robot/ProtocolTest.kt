@@ -23,7 +23,7 @@ class CommandsTest {
     @Test
     fun shotPrograms() {
         assertEquals("a-400,500,750,0,2", Commands.addShot(ShotCommand(-400, 500, 750, 0, 2)))
-        assertEquals("a3000,3000,-4095,4095,9", Commands.addShot(ShotCommand(3000, 3000, -4095, 4095, 9)))
+        assertEquals("a3000,800,-4095,4095,9", Commands.addShot(ShotCommand(3000, 800, -4095, 4095, 9)))
         assertEquals("a-400,0,750,0,1", Commands.addShot(ShotCommand(-400, 0, 750, 0, 1)))
         assertEquals("g2", Commands.runShotProgram(2.0))
         assertEquals("g1.5", Commands.runShotProgram(1.5))
@@ -31,12 +31,22 @@ class CommandsTest {
         assertEquals("n", Commands.NEW_SHOT_PROGRAM)
         assertEquals("g0", Commands.STOP_SHOT_PROGRAM)
         // The longest shot still fits the firmware's 32 characters
-        assertTrue(Commands.addShot(ShotCommand(-3000, 3000, -4095, -4095, 9)).length - 1 <= 32)
+        assertTrue(Commands.addShot(ShotCommand(-3000, 1600, -4095, -4095, 9), 16).length - 1 <= 32)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun shotOutOfReachIsRefused() {
         Commands.addShot(ShotCommand(3001, 0, 0, 0, 1))
+    }
+
+    @Test
+    fun tiltNeverAboveT800() {
+        assertEquals(800, Commands.maxTiltSteps(8))
+        assertEquals(1600, Commands.maxTiltSteps(16))
+        assertEquals("a0,1600,600,600,1", Commands.addShot(ShotCommand(0, 1600, 600, 600, 1), 16))
+        val refused = runCatching { Commands.addShot(ShotCommand(0, 801, 600, 600, 1)) }
+        assertTrue(refused.isFailure)
+        assertTrue(runCatching { Commands.addShot(ShotCommand(0, 1601, 600, 600, 1), 16) }.isFailure)
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -5,8 +5,11 @@ import com.pongbot.controller.model.BuiltInPresets
 import com.pongbot.controller.model.BuiltInTargets
 import com.pongbot.controller.model.Calibration
 import com.pongbot.controller.model.DrillPreset
+import com.pongbot.controller.model.Level
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.ShotStyle
 import com.pongbot.controller.model.SpinChoice
+import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetPreset
@@ -127,6 +130,9 @@ data class TestState(
     val phase: TestPhase,
 )
 
+/** What a new target starts with: intermediate topspin. */
+val DEFAULT_STYLE = ShotStyle(SpinKind.TOPSPIN, Level.INTERMEDIATE)
+
 data class UiState(
     val link: LinkState = LinkState(),
     val robot: RobotState = RobotState(),
@@ -134,8 +140,10 @@ data class UiState(
     val targets: TargetProgram = BuiltInTargets.programs.first().program,
     val selectedTarget: Long? = null,
     val snapToGrid: Boolean = true,
-    /** The spin new targets get: the last one chosen. */
+    /** The spin new targets get when they're manual: the last shot picked. */
     val newTargetSpin: SpinChoice = SpinChoice.of(BuiltInPresets.shots.first()),
+    /** The training style new targets get: the last one chosen. Null: new targets are manual, with [newTargetSpin]. */
+    val newTargetStyle: ShotStyle? = DEFAULT_STYLE,
     val targetPresets: List<TargetPreset> = BuiltInTargets.programs,
     val calibration: Calibration = Calibration(),
     val upload: UploadState? = null,
@@ -168,10 +176,15 @@ data class UiState(
 
     val selected: Target? get() = targets.target(selectedTarget)
 
+    /** The wheels a target fires with: for a training style, worked out for its spot with [model] right now. */
+    fun spinFor(target: Target, model: AimModel = aimModel): SpinChoice =
+        target.style?.let { model.styleShot(it, target.point)?.choice } ?: target.spin
+
     /** The shots the targets on screen turn into, with the current aim and step mode. */
     fun shotCommands(model: AimModel = aimModel): List<ShotCommand> = targets.targets.map { target ->
-        val aim = model.aim(target.point, target.spin, robot.stepMode)
-        ShotCommand(aim.panSteps, aim.tiltSteps, target.spin.top, target.spin.bottom, target.balls)
+        val spin = spinFor(target, model)
+        val aim = model.aim(target.point, spin, robot.stepMode)
+        ShotCommand(aim.panSteps, aim.tiltSteps, spin.top, spin.bottom, target.balls)
     }
 
     /** The targets on screen (or their aim) differ from the shot program the robot is running. */

@@ -196,7 +196,7 @@ g0                       stop
 | Value | Meaning | Range |
 |---|---|---|
 | pan | Pan position in steps from home, the same way round as `p`. −400 is the ball program's left side | −3000 to 3000 |
-| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (`400` is level on pongbot). Never below home | 0 to 3000 |
+| tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (`400` is level on pongbot). Never below home, never above `t800` at 1/8 step | 0 to 800 at 1/8 step (0 to 1600 at 1/16) |
 | top, bottom | Wheel speeds, as for `B` and `b` | −4095 to 4095 |
 | balls | Balls fired in a row at this shot | 1 to 9 |
 
@@ -265,6 +265,8 @@ Any other `p` value is rejected with `Invalid pan command.`
 **`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.093°, so `t100` is about 9°. No reply.
 
 Tilt never goes below home. On pongbot, home is where the gun rests on its stop when the robot is switched on: 53° up from straight down, 37° below level. `t400` turns it those 37° to level (measured). The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, make tilt's home that rest position: switch the robot on with the gun resting, and only use `h` with the gun back at rest.
+
+Tilt never goes above `t800` either, counted at 1/8 step from that rest position: 74° up from rest, 37° above level (`TILT_MAX_EIGHTH_STEPS`). A `t` move that would go higher stops at `t800`, and a shot asking for more is refused. In other step modes the top is the same angle: `t1600` at 1/16 step, `t400` at 1/4 step.
 
 ### Home, drivers and step mode: `h`, `e`, `m`
 
@@ -343,7 +345,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.6.1
+Version: 3.6.2
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -432,7 +434,8 @@ In `panTiltMount.cpp`:
 | `PAN_AFTER_BALL_DELAY_MS` | 250 | Wait after the last ball at a side or shot before pan and tilt move on |
 | `WHEEL_SPIN_UP_MS` | 1000 | Wait for the wheels after a shot changes their speeds, before its first ball |
 | `MAX_PROGRAM_STEPS` | 16 | Most shots in a shot program |
-| `MAX_SHOT_POSITION` | 3000 | Largest pan or tilt position a shot can ask for, in steps from home |
+| `MAX_SHOT_POSITION` | 3000 | Largest pan position a shot can ask for, in steps from home |
+| `TILT_MAX_EIGHTH_STEPS` | 800 | Highest tilt, in steps from home at 1/8 step (scaled for other step modes): 37° above level on pongbot |
 | `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
 | `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program or shot program |

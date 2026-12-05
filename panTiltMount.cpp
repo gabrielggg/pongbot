@@ -261,12 +261,18 @@ static void panMoveSteps(long steps){
     stepper_pan.moveTo(stepper_pan.targetPosition() + steps);
 }
 
-//Tilt never goes below home: on pongbot home is where the gun rests on its stop at power-on, and pushing past the stop
-//would make the motor skip steps and lose its position. The robot counts tilt the other way round from 't', so
-//positions at or below 0 are at or above home.
+//The highest tilt, in steps from home in the current step mode: TILT_MAX_EIGHTH_STEPS at 1/8 step.
+static long tiltMaxSteps(){
+    return TILT_MAX_EIGHTH_STEPS * settings.panTiltStepMode / 8;
+}
+
+//Tilt stays between home and tiltMaxSteps(). On pongbot home is where the gun rests on its stop at power-on, and pushing
+//past the stop would make the motor skip steps and lose its position; above t800 (at 1/8 step) the gun points too far
+//up. The robot counts tilt the other way round from 't', so positions at or below 0 are at or above home.
 static void tiltMoveSteps(long steps){
     long target = stepper_tilt.targetPosition() - steps; //Positive values turn the tilt motor backwards
     if(target > 0) target = 0;
+    if(target < -tiltMaxSteps()) target = -tiltMaxSteps();
     stepper_tilt.moveTo(target);
 }
 
@@ -532,7 +538,9 @@ static void aimAtStep(uint8_t index, unsigned long now){
     const ProgramStep &step = program_steps[index];
     stepper_pan.moveTo(step.pan);
     if(!program_is_shots) return;
-    stepper_tilt.moveTo(-(long)step.tilt); //The robot counts tilt the other way round from 't', see tiltMoveSteps()
+    long tilt = step.tilt;
+    if(tilt > tiltMaxSteps()) tilt = tiltMaxSteps(); //In case the step mode changed since the shot was added
+    stepper_tilt.moveTo(-tilt); //The robot counts tilt the other way round from 't', see tiltMoveSteps()
     bool changed = false;
     bool braking = false;
     if(dcMotorTarget(top_wheel) != step.top){
@@ -1006,7 +1014,7 @@ static void handleAddShot(const char *value){
     long n[5];
     if(!parseNumberList(value, n, 5)
         || n[0] < -MAX_SHOT_POSITION || n[0] > MAX_SHOT_POSITION
-        || n[1] < 0 || n[1] > MAX_SHOT_POSITION //Tilt never below home, see tiltMoveSteps()
+        || n[1] < 0 || n[1] > tiltMaxSteps() //Tilt between home and its highest, see tiltMoveSteps()
         || n[2] < -PWM_MAX || n[2] > PWM_MAX
         || n[3] < -PWM_MAX || n[3] > PWM_MAX
         || n[4] < 1 || n[4] > 9){

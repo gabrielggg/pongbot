@@ -9,12 +9,14 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.pongbot.controller.model.AimModel
 import com.pongbot.controller.model.BuiltInTargets
 import com.pongbot.controller.model.Calibration
 import com.pongbot.controller.model.Landing
 import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.TestBall
 import com.pongbot.controller.model.Wheels
+import com.pongbot.controller.model.restyled
 import com.pongbot.controller.robot.FeedingMode
 import com.pongbot.controller.robot.PairedDevice
 import com.pongbot.controller.robot.ProgramSpec
@@ -178,16 +180,16 @@ object SampleStates {
 
     private val learned = Calibration(
         tests = listOf(
-            TestBall(Wheels(750, 0), 10.9, 501.0, Landing.Spot(TablePoint(2.40, 0.62)), TablePoint(2.59, 0.5)),
-            TestBall(Wheels(750, 0), 11.4, 513.0, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), 10.9, 600.0, Landing.Spot(TablePoint(2.50, 0.62)), TablePoint(2.59, 0.5)),
+            TestBall(Wheels(750, 0), 11.4, 612.0, Landing.Spot(TablePoint(2.66, 0.41)), TablePoint(2.59, 0.5)),
             TestBall(Wheels(500, 600), 0.0, 413.0, Landing.Net, TablePoint(1.82, 0.0)),
-            TestBall(Wheels(750, 0), -10.6, 500.0, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
+            TestBall(Wheels(750, 0), -10.6, 605.0, Landing.Spot(TablePoint(2.55, -0.52)), TablePoint(2.59, -0.5)),
         ),
     )
 
     val targets = ready.copy(
         drillMode = DrillMode.TARGETS,
-        targets = shortLong,
+        targets = shortLong.restyled(AimModel(learned)),
         selectedTarget = shortLong.targets[1].id,
         calibration = learned,
     )

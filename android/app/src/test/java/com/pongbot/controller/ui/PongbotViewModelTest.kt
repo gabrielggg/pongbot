@@ -6,8 +6,12 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.pongbot.controller.model.BuiltInTargets
 import com.pongbot.controller.model.Landing
+import com.pongbot.controller.model.Level
+import com.pongbot.controller.model.ShotStyle
+import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.TablePoint
+import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,7 +22,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.time.Duration
 
 /** The view model against the demo robot, on Robolectric's main looper with its clock moved by hand. */
 @RunWith(AndroidJUnit4::class)
@@ -36,7 +39,7 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.6.1", state.robot.status.firmwareVersion)
+        assertEquals("3.6.2", state.robot.status.firmwareVersion)
     }
 
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
@@ -155,6 +158,43 @@ class PongbotViewModelTest {
         assertEquals(40.0, saved.tilt.restAngle!!, 0.0)
         vm.setRestAngle(null)
         assertEquals(null, PongbotViewModel(app).state.value.calibration.tilt.restAngle)
+    }
+
+    @Test
+    fun trainingTargetsTakeTheWheelsTheirSpotNeeds() {
+        vm.clearTargets()
+        vm.setSnapToGrid(false)
+        // New targets start as intermediate topspin, with wheels worked out for the spot
+        vm.addTarget(TablePoint(1.9, 0.2))
+        val id = state.selectedTarget!!
+        val style = ShotStyle(SpinKind.TOPSPIN, Level.INTERMEDIATE)
+        assertEquals(style, state.selected!!.style)
+        assertEquals(state.aimModel.styleShot(style, TablePoint(1.9, 0.2))!!.choice, state.selected!!.spin)
+        val nearWheels = state.selected!!.spin.top
+        // Further away: faster wheels
+        vm.moveTarget(id, TablePoint(2.6, 0.2), finished = true)
+        assertTrue(state.selected!!.spin.top > nearWheels)
+        // Advanced backspin: bottom wheel only, and new targets follow
+        val back = ShotStyle(SpinKind.BACKSPIN, Level.ADVANCED)
+        vm.setTargetStyle(id, back)
+        assertEquals(0, state.selected!!.spin.top)
+        vm.selectTarget(null)
+        vm.addTarget(TablePoint(2.2, -0.4))
+        assertEquals(back, state.selected!!.style)
+        // The shots sent use those wheels
+        val shots = state.shotCommands()
+        assertEquals(state.targets.targets.map { it.spin.bottom }, shots.map { it.bottom })
+        // Manual keeps the wheels and stops following the spot
+        val manualId = state.selectedTarget!!
+        val wheels = state.selected!!.spin
+        vm.setTargetManual(manualId)
+        vm.moveTarget(manualId, TablePoint(1.8, -0.4), finished = true)
+        assertEquals(null, state.selected!!.style)
+        assertEquals(wheels, state.selected!!.spin)
+        // Styles come back after a restart
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val again = PongbotViewModel(app).state.value
+        assertEquals(state.targets.targets.map { it.style }, again.targets.targets.map { it.style })
     }
 
     @Test

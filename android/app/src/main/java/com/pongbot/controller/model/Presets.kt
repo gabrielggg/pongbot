@@ -170,6 +170,12 @@ class PresetStore(context: Context) {
         prefs.edit().putString(KEY_CALIBRATION, o.toString()).apply()
     }
 
+    private fun readStyle(o: JSONObject): ShotStyle? = try {
+        ShotStyle(SpinKind.valueOf(o.getString("kind")), Level.valueOf(o.getString("level")))
+    } catch (e: Exception) {
+        null
+    }
+
     private fun readTargetProgram(o: JSONObject): TargetProgram {
         val array = o.getJSONArray("targets")
         val targets = (0 until array.length()).map { i ->
@@ -185,6 +191,7 @@ class PresetStore(context: Context) {
                     if (spin.has("tilt")) spin.getInt("tilt") else null,
                 ),
                 balls = t.getInt("balls").coerceIn(1, Target.MAX_BALLS),
+                style = t.optJSONObject("style")?.let { readStyle(it) },
             )
         }
         return TargetProgram(targets.take(TargetProgram.MAX_TARGETS), o.getDouble("seconds"))
@@ -201,7 +208,8 @@ class PresetStore(context: Context) {
                     .put("depth", t.point.depth)
                     .put("lateral", t.point.lateral)
                     .put("balls", t.balls)
-                    .put("spin", spin),
+                    .put("spin", spin)
+                    .apply { t.style?.let { put("style", JSONObject().put("kind", it.kind.name).put("level", it.level.name)) } },
             )
         }
         return JSONObject().put("seconds", program.secondsPerBall).put("targets", array)

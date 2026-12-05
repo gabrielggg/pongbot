@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -34,6 +35,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pongbot.controller.model.AimModel
 import com.pongbot.controller.model.Landing
+import com.pongbot.controller.model.Level
+import com.pongbot.controller.model.ShotStyle
 import com.pongbot.controller.model.SpinInfo
 import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
@@ -132,7 +138,10 @@ private fun TargetTableCard(state: UiState, actions: PongbotActions) {
                 .filter { t -> t.aimedAt?.let { hypot(it.depth - picked.point.depth, it.lateral - picked.point.lateral) < SAME_SPOT_M } == true }
                 .takeLast(MAX_LANDINGS_SHOWN)
         }
-        val reach = picked?.let { state.aimModel.shortestDepth(it.spin, state.robot.stepMode) }
+        // How short the picked target's ball can go: for a training style, its slowest ball just over the net
+        val reach = picked?.let { target ->
+            target.style?.let { state.aimModel.styleShortestDepth(it) } ?: state.aimModel.shortestDepth(target.spin, state.robot.stepMode)
+        }
         TargetTable(
             program = state.targets,
             gun = TablePoint(-state.calibration.behindEndLine, state.calibration.gunLateral),
@@ -186,7 +195,7 @@ private fun Legend() {
 @Composable
 private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotActions) {
     val index = state.targets.targets.indexOf(target)
-    val aim = state.aimModel.aim(target.point, target.spin, state.robot.stepMode)
+    val aim = state.aimModel.aim(target.point, state.spinFor(target), state.robot.stepMode)
     val busy = state.test != null || state.upload != null
     SectionCard(
         title = "Target ${index + 1} · ${Table.name(target.point)}",
@@ -195,20 +204,63 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
             IconButton(onClick = { actions.selectTarget(null) }) { Icon(Icons.Default.Close, contentDescription = "Close") }
         },
     ) {
-        SectionLabel("Spin")
+        SectionLabel("Ball")
         Spacer(Modifier.height(6.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val known = state.shotPresets.any { it.name == target.spin.name && it.top == target.spin.top && it.bottom == target.spin.bottom }
-            if (!known) {
-                item { SpinChip(target.spin.name, target.spin.kind, selected = true, onClick = {}) }
-            }
-            items(state.shotPresets, key = { it.name }) { preset ->
-                SpinChip(
-                    preset.name,
-                    preset.spin.kind,
-                    selected = preset.name == target.spin.name && preset.top == target.spin.top && preset.bottom == target.spin.bottom,
-                    onClick = { actions.setTargetSpin(target.id, preset) },
+        val style = target.style
+        val level = style?.level ?: state.newTargetStyle?.level ?: Level.INTERMEDIATE
+        PongSegments(
+            labels = listOf("Topspin", "Backspin", "Manual"),
+            selected = when (style?.kind) {
+                SpinKind.TOPSPIN -> 0
+                SpinKind.BACKSPIN -> 1
+                else -> 2
+            },
+            onSelect = { index ->
+                when (index) {
+                    0 -> actions.setTargetStyle(target.id, ShotStyle(SpinKind.TOPSPIN, level))
+                    1 -> actions.setTargetStyle(target.id, ShotStyle(SpinKind.BACKSPIN, level))
+                    else -> if (style != null) actions.setTargetManual(target.id)
+                }
+            },
+        )
+        Spacer(Modifier.height(10.dp))
+        if (style != null) {
+            SectionLabel("Level")
+            Spacer(Modifier.height(6.dp))
+            PongSegments(
+                labels = Level.entries.map { it.label },
+                selected = style.level.ordinal,
+                onSelect = { actions.setTargetStyle(target.id, style.copy(level = Level.entries[it])) },
+            )
+            Spacer(Modifier.height(8.dp))
+            state.aimModel.styleShot(style, target.point)?.let { shot ->
+                Text(
+                    String.format(
+                        Locale.US,
+                        "For this spot: top wheel %d, bottom wheel %d, about %.1f\u00a0m\u2060/\u2060s, launched %.0f°\u00a0up.",
+                        shot.top,
+                        shot.bottom,
+                        shot.speed,
+                        shot.launchDeg,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Pong.TextMuted,
                 )
+            }
+        } else {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val known = state.shotPresets.any { it.name == target.spin.name && it.top == target.spin.top && it.bottom == target.spin.bottom }
+                if (!known) {
+                    item { SpinChip(target.spin.name, target.spin.kind, selected = true, onClick = {}) }
+                }
+                items(state.shotPresets, key = { it.name }) { preset ->
+                    SpinChip(
+                        preset.name,
+                        preset.spin.kind,
+                        selected = preset.name == target.spin.name && preset.top == target.spin.top && preset.bottom == target.spin.bottom,
+                        onClick = { actions.setTargetSpin(target.id, preset) },
+                    )
+                }
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -241,7 +293,9 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
                     AimValue("Tilt", "${formatSteps(aim.tiltSteps.toLong())} steps", formatLevel(aim.aboveLevelDeg), Modifier.weight(1f))
                 }
                 Text(
-                    if (aim.depthTests == 0 && aim.tested) {
+                    if (target.style != null && aim.depthTests == 0) {
+                        "Wheels and height worked out for this spot from your tested shots and test balls. A test ball here shows how close it is."
+                    } else if (aim.depthTests == 0 && aim.tested) {
                         "Height worked out from the tested shot with these wheels. A test ball shows how close it is."
                     } else if (aim.depthTests == 0) {
                         "No tested shot with these wheels yet: height worked out from the ball speed they should give" +
@@ -261,6 +315,27 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
             Icon(PongIcons.Target, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Fire a test ball here")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PongSegments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        labels.forEachIndexed { index, label ->
+            SegmentedButton(
+                selected = index == selected,
+                onClick = { onSelect(index) },
+                shape = SegmentedButtonDefaults.itemShape(index, labels.size),
+                icon = {},
+                colors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = Pong.Orange.copy(alpha = 0.22f),
+                    activeContentColor = Pong.OrangeSoft,
+                ),
+            ) {
+                Text(label, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

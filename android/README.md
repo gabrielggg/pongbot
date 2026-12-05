@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-1.7-debug.apk`](apk/pongbot-1.7-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.7-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-1.8-debug.apk`](apk/pongbot-1.8-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.8-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -35,15 +35,46 @@ At the top, pick **Targets** (any spot, any spin) or **Zones** (left, center and
 
 #### Targets
 
-A program of up to 16 targets anywhere on the player's half. Each target has its own spin and number of balls. The robot fires them in order, round after round, until the turret is empty.
+A program of up to 16 targets anywhere on the player's half. Each target has its own ball and number of balls. The robot fires them in order, round after round, until the turret is empty.
 
 - **Where the balls go:** tap the table to add a target, tap a target to pick it, and drag it to move it. With **Grid** on, targets snap to nine spots: short, mid and long, by left, center and right. Turn it off to put a target anywhere. The color is the spin: orange topspin, blue backspin, grey none.
-- **The picked target:** its spin, from your shots (Topspin, Long topspin, Backspin, Short backspin, No spin and the ones you saved in the Spin tab), the balls in a row (1 to 9), and its place in the order. It shows the pan and tilt the robot will use, and warns about spots it may not reach.
+- **The picked target:** its ball, **Topspin** or **Backspin** at a level (**Beginner**, **Intermediate**, **Advanced**; see [Training balls](#training-balls)), or **Manual**; the balls in a row (1 to 9); and its place in the order. It shows the wheels, pan and tilt the robot will use for that spot, and warns about spots it can't reach. New targets take the picked target's ball, or the last one chosen; the first is intermediate topspin.
 - **Order:** the targets in firing order. Each change of spin between two targets costs about a second while the wheels speed up.
 - **Rhythm:** seconds per ball, as for zones.
 - **Aim:** what the app has learned from test balls (see below).
-- **Programs:** built-in programs (Long corners, Short then long, Falkenberg, Mixed spin) and your own. Tap to load, **Save** to keep the current one, long-press one of yours to delete it.
+- **Programs:** built-in programs (Long corners, Short then long, Falkenberg, Mixed spin, Beginner rally, Advanced pressure), all made of training balls, and your own. Tap to load, **Save** to keep the current one, long-press one of yours to delete it.
 - **Start** sends the program one command at a time and waits for each answer: `n`, then `a<pan>,<tilt>,<top>,<bottom>,<balls>` for each target, then `g<seconds>`. **Stop** sends `g0`. While it runs, the target being fired at glows. Moving the rhythm slider sends a new `g` without starting over. Changing the targets shows **Apply**, which sends the program again.
+
+#### Training balls
+
+Training sessions are built from training balls, not wheel settings. For each target pick **Topspin** or **Backspin** and a level. The app works out everything else for the target's spot: the top wheel, the bottom wheel, the tilt and the pan. There is no fixed short or long setting: every length gets its own wheels, so a ball a little shorter or longer than another is a little slower or faster. Move the target and the wheels follow.
+
+- **The level** keeps the amount of spin and the arc. Lower arcs need faster balls, so at any length advanced balls are the fastest and beginner balls the slowest and highest.
+
+  | Ball | Wheels | Launched |
+  |---|---|---|
+  | Beginner topspin | top wheel three times the bottom one | 12° up |
+  | Intermediate topspin | top wheel only | 8° up |
+  | Advanced topspin | top wheel only | 4° up |
+  | Beginner backspin | bottom wheel about 1.9 times the top one | 12° up |
+  | Intermediate backspin | bottom wheel four times the top one | 9° up |
+  | Advanced backspin | bottom wheel only | 6° up |
+
+- **The wheels for a length** come from the ball speed the spot needs at that arc (the flight model), turned into wheel speeds with what the tested shots taught about wheels and speed. Some examples on the center line, before any test balls:
+
+  | Ball | 1.75 m (38 cm past the net) | 2.2 m (mid-table) | 2.6 m (the far end) |
+  |---|---|---|---|
+  | Beginner topspin | `B490 b165 t527` | `B615 b205 t529` | `B725 b240 t530` |
+  | Intermediate topspin | `B630 b0 t485` | `B815 b0 t487` | `B995 b0 t486` |
+  | Advanced topspin | `B710 b0 t443` | `B955 b0 t444` | `B1210 b0 t443` |
+  | Beginner backspin | `B230 b430 t528` | `B285 b525 t529` | `B325 b605 t530` |
+  | Intermediate backspin | `B125 b495 t499` | `B150 b610 t498` | `B175 b700 t498` |
+  | Advanced backspin | `B0 b580 t464` | `B0 b710 t465` | `B0 b815 t465` |
+
+- **Close to the net** a ball can only go so slow: below about 4 m/s (about 480 on one wheel) the wheels are outside anything tested. A spot too short for the arc gets that slowest ball, launched higher so it clears the net and drops. Every training ball reaches down to about 1.57 to 1.61 m from the robot's end line, 20 to 24 cm past the net. Closer than that, the table shades the band for the picked target and the target gets a warning.
+- **The fastest** training ball is 11 m/s (about 1300 on one wheel). Every one reaches the far corners well below `t800`, the highest tilt.
+- **Test balls with any wheels teach all of them.** Each marked test ball tells the app how fast its wheels really sent the ball, and the wheel speeds are fitted to all of them together with the three tested shots. So one test ball changes the wheels of every training ball, at every length.
+- **Manual** keeps a target's wheels as they are and lets you pick one of your shots instead (Topspin, Long topspin, Backspin, Short backspin, No spin and the ones you saved in the Spin tab). That's the place to play with wheel values; the Spin tab is the other.
 
 #### How the robot aims at a target
 
@@ -84,7 +115,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
 - **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
-- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`).
+- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`). Tilt stays between home and `t800` (37° above level), as the firmware does from 3.6.2.
 - **Shots:** **Topspin** (`B750 b0 t500`, a mid-table ball), **Backspin** (`B500 b600 t450`, a long ball) and **Short backspin** (`B0 b600 t500`) are the tested settings. **Long topspin** (`B1000 b0 t480`) is worked out from them and not tested yet. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 
 ### Aim

@@ -93,8 +93,12 @@ data class SpinChoice(val name: String, val top: Int, val bottom: Int, val tilt:
 /** A pair of wheel speeds. Test balls are kept per pair: each spin and speed flies its own way. */
 data class Wheels(val top: Int, val bottom: Int)
 
-/** One spot in a program: where, with which spin, and how many balls in a row. */
-data class Target(val id: Long, val point: TablePoint, val spin: SpinChoice, val balls: Int = 1) {
+/**
+ * One spot in a program: where, with which spin, and how many balls in a row. With a training [style] the wheels in
+ * [spin] are the ones the style needs at this spot, worked out again whenever the spot or the aim changes
+ * ([restyled]); without one, [spin] is a shot picked by hand.
+ */
+data class Target(val id: Long, val point: TablePoint, val spin: SpinChoice, val balls: Int = 1, val style: ShotStyle? = null) {
     init {
         require(balls in 1..MAX_BALLS) { "1 to 9 balls" }
     }
@@ -130,56 +134,80 @@ data class TargetProgram(val targets: List<Target> = emptyList(), val secondsPer
 data class TargetPreset(val name: String, val program: TargetProgram, val builtIn: Boolean = false)
 
 object BuiltInTargets {
-    private fun spin(name: String) = SpinChoice.of(BuiltInPresets.shots.first { it.name == name })
+    private val model by lazy { AimModel(Calibration()) }
 
-    private val topspin = spin("Topspin")
-    private val backspin = spin("Backspin")
-    private val shortBackspin = spin("Short backspin")
-    private val noSpin = spin("No spin")
+    private fun style(kind: SpinKind, level: Level) = ShotStyle(kind, level)
 
-    private fun program(seconds: Double, vararg spots: Triple<TablePoint, SpinChoice, Int>) = TargetProgram(
-        spots.mapIndexed { i, (point, spin, balls) -> Target(i + 1L, point, spin, balls) },
+    private val topspin = style(SpinKind.TOPSPIN, Level.INTERMEDIATE)
+    private val backspin = style(SpinKind.BACKSPIN, Level.INTERMEDIATE)
+
+    private fun program(seconds: Double, vararg spots: Triple<TablePoint, ShotStyle, Int>) = TargetProgram(
+        spots.mapIndexed { i, (point, style, balls) ->
+            Target(i + 1L, point, SpinChoice(style.name, 0, 0, null), balls, style).restyled(model)
+        },
         seconds,
     )
 
     private fun at(depth: Double, lateral: Double) = TablePoint(depth, lateral)
 
-    val programs = listOf(
-        TargetPreset(
-            "Long corners",
-            program(2.0, Triple(at(Table.LONG, -Table.SIDE), topspin, 2), Triple(at(Table.LONG, Table.SIDE), topspin, 2)),
-            builtIn = true,
-        ),
-        TargetPreset(
-            "Short, then long",
-            program(
-                2.5,
-                // Half a metre past the net: the short backspin, measured from video at 1.96 m with t500
-                Triple(at(1.90, 0.0), shortBackspin, 1),
-                Triple(at(Table.LONG, Table.SIDE), topspin, 1),
-                Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
+    val programs: List<TargetPreset> by lazy {
+        listOf(
+            TargetPreset(
+                "Long corners",
+                program(2.0, Triple(at(Table.LONG, -Table.SIDE), topspin, 2), Triple(at(Table.LONG, Table.SIDE), topspin, 2)),
+                builtIn = true,
             ),
-            builtIn = true,
-        ),
-        TargetPreset(
-            "Falkenberg",
-            program(
-                1.5,
-                Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
-                Triple(at(Table.MID, -0.15), topspin, 1),
-                Triple(at(Table.LONG, Table.SIDE), topspin, 1),
+            TargetPreset(
+                "Short, then long",
+                program(
+                    2.5,
+                    // 38 cm past the net
+                    Triple(at(1.75, 0.0), backspin, 1),
+                    Triple(at(Table.LONG, Table.SIDE), topspin, 1),
+                    Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
+                ),
+                builtIn = true,
             ),
-            builtIn = true,
-        ),
-        TargetPreset(
-            "Mixed spin",
-            program(
-                2.5,
-                Triple(at(Table.LONG, 0.0), topspin, 1),
-                Triple(at(Table.MID, 0.0), backspin, 1),
-                Triple(at(Table.LONG, 0.0), noSpin, 1),
+            TargetPreset(
+                "Falkenberg",
+                program(
+                    1.5,
+                    Triple(at(Table.LONG, -Table.SIDE), topspin, 1),
+                    Triple(at(Table.MID, -0.15), topspin, 1),
+                    Triple(at(Table.LONG, Table.SIDE), topspin, 1),
+                ),
+                builtIn = true,
             ),
-            builtIn = true,
-        ),
-    )
+            TargetPreset(
+                "Mixed spin",
+                program(
+                    2.5,
+                    Triple(at(Table.LONG, 0.0), topspin, 1),
+                    Triple(at(Table.MID, 0.0), backspin, 1),
+                    Triple(at(Table.LONG, 0.3), style(SpinKind.TOPSPIN, Level.ADVANCED), 1),
+                ),
+                builtIn = true,
+            ),
+            TargetPreset(
+                "Beginner rally",
+                program(
+                    2.5,
+                    Triple(at(Table.MID, -0.3), style(SpinKind.TOPSPIN, Level.BEGINNER), 1),
+                    Triple(at(Table.MID, 0.3), style(SpinKind.TOPSPIN, Level.BEGINNER), 1),
+                    Triple(at(1.85, 0.0), style(SpinKind.BACKSPIN, Level.BEGINNER), 1),
+                ),
+                builtIn = true,
+            ),
+            TargetPreset(
+                "Advanced pressure",
+                program(
+                    1.5,
+                    Triple(at(Table.LONG, -Table.SIDE), style(SpinKind.TOPSPIN, Level.ADVANCED), 1),
+                    Triple(at(1.75, 0.2), style(SpinKind.BACKSPIN, Level.ADVANCED), 1),
+                    Triple(at(Table.LONG, Table.SIDE), style(SpinKind.TOPSPIN, Level.ADVANCED), 1),
+                ),
+                builtIn = true,
+            ),
+        )
+    }
 }

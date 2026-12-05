@@ -4,12 +4,14 @@ import android.app.Application
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pongbot.controller.model.AimModel
 import com.pongbot.controller.model.BuiltInPresets
 import com.pongbot.controller.model.BuiltInTargets
 import com.pongbot.controller.model.DrillPreset
 import com.pongbot.controller.model.Landing
 import com.pongbot.controller.model.PresetStore
 import com.pongbot.controller.model.ShotPreset
+import com.pongbot.controller.model.ShotStyle
 import com.pongbot.controller.model.SpinChoice
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.TablePoint
@@ -18,6 +20,7 @@ import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.model.TargetProgram
 import com.pongbot.controller.model.TestBall
 import com.pongbot.controller.model.TiltGeometry
+import com.pongbot.controller.model.restyled
 import com.pongbot.controller.robot.Axis
 import com.pongbot.controller.robot.BluetoothAccess
 import com.pongbot.controller.robot.Commands
@@ -31,6 +34,9 @@ import com.pongbot.controller.robot.RobotLink
 import com.pongbot.controller.robot.ShotCommand
 import com.pongbot.controller.robot.Side
 import com.pongbot.controller.robot.Wheel
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -38,20 +44,17 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
-import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 class PongbotViewModel(application: Application) : AndroidViewModel(application), PongbotActions {
     private val bluetooth = BluetoothAccess(application)
@@ -69,7 +72,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             targets = store.loadTargets() ?: BuiltInTargets.programs.first().program,
             targetPresets = BuiltInTargets.programs + store.loadTargetPresets(),
             calibration = store.loadCalibration(),
-        ),
+        ).let { it.copy(targets = it.targets.restyled(it.aimModel)) },
     )
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -244,7 +247,10 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             message("A program can have up to ${TargetProgram.MAX_TARGETS} targets")
             return
         }
-        val target = Target(current.targets.nextId(), place(point, current.snapToGrid), current.selected?.spin ?: current.newTargetSpin)
+        // New targets take the picked target's ball, or else the last one chosen
+        val picked = current.selected
+        val style = if (picked != null) picked.style else current.newTargetStyle
+        val target = Target(current.targets.nextId(), place(point, current.snapToGrid), picked?.spin ?: current.newTargetSpin, style = style)
         updateTargets { it.copy(targets = it.targets + target) }
         _state.update { it.copy(selectedTarget = target.id) }
     }
@@ -256,10 +262,24 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         updateTargets(save = finished) { program -> program.update(id) { it.copy(point = placed) } }
     }
 
+    /** A shot picked by hand: the target leaves its training style, and new targets follow. */
     override fun setTargetSpin(id: Long, spin: ShotPreset) {
         val choice = SpinChoice.of(spin)
-        updateTargets { program -> program.update(id) { it.copy(spin = choice) } }
-        _state.update { it.copy(newTargetSpin = choice) }
+        updateTargets { program -> program.update(id) { it.copy(spin = choice, style = null) } }
+        _state.update { it.copy(newTargetSpin = choice, newTargetStyle = null) }
+    }
+
+    /** A training style: the wheels and height come from the target's spot. New targets follow. */
+    override fun setTargetStyle(id: Long, style: ShotStyle) {
+        updateTargets { program -> program.update(id) { it.copy(style = style) } }
+        _state.update { it.copy(newTargetStyle = style) }
+    }
+
+    /** Manual: the target keeps the wheels its style gave it and stops following its spot. */
+    override fun setTargetManual(id: Long) {
+        val target = _state.value.targets.target(id) ?: return
+        updateTargets { program -> program.update(id) { it.copy(style = null) } }
+        _state.update { it.copy(newTargetSpin = target.spin, newTargetStyle = null) }
     }
 
     override fun setTargetBalls(id: Long, balls: Int) =
@@ -339,8 +359,9 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     private fun place(point: TablePoint, snap: Boolean): TablePoint = Table.clampTarget(if (snap) Table.snap(point) else point)
 
+    /** Changes the targets; those with a training style take the wheels their spots need. */
     private fun updateTargets(save: Boolean = true, change: (TargetProgram) -> TargetProgram) {
-        _state.update { it.copy(targets = change(it.targets)) }
+        _state.update { it.copy(targets = change(it.targets).restyled(it.aimModel)) }
         if (save) store.saveTargets(_state.value.targets)
     }
 
@@ -363,12 +384,13 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         val current = _state.value
         val target = current.targets.target(id) ?: return
         if (!readyForShots(current)) return
-        val aim = current.aimModel.aim(target.point, target.spin, current.robot.stepMode)
-        val shot = ShotCommand(aim.panSteps, aim.tiltSteps, target.spin.top, target.spin.bottom, balls = 1)
+        val spin = current.spinFor(target)
+        val aim = current.aimModel.aim(target.point, spin, current.robot.stepMode)
+        val shot = ShotCommand(aim.panSteps, aim.tiltSteps, spin.top, spin.bottom, balls = 1)
         _state.update {
             it.copy(
                 selectedTarget = id,
-                test = TestState(id, target.point, target.spin, aim.panDeg, aim.tiltSteps * 8.0 / current.robot.stepMode, TestPhase.SENDING),
+                test = TestState(id, target.point, spin, aim.panDeg, aim.tiltSteps * 8.0 / current.robot.stepMode, TestPhase.SENDING),
             )
         }
         launchUpload(
@@ -416,7 +438,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun setLevelTilt(steps: Int) {
         val calibration = _state.value.calibration
-        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(levelSteps = steps.coerceIn(MIN_LEVEL_TILT, Commands.MAX_SHOT_POSITION))))
+        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(levelSteps = steps.coerceIn(MIN_LEVEL_TILT, Commands.MAX_TILT_EIGHTH_STEPS))))
     }
 
     override fun setRestAngle(degrees: Double?) {
@@ -448,9 +470,12 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         message(describeLanding(test.point, landing))
     }
 
+    /** New aim settings or test balls: styled targets may need other wheels now. */
     private fun saveCalibration(calibration: com.pongbot.controller.model.Calibration) {
-        _state.update { it.copy(calibration = calibration) }
+        val before = _state.value.targets
+        _state.update { it.copy(calibration = calibration, targets = it.targets.restyled(AimModel(calibration))) }
         store.saveCalibration(calibration)
+        if (_state.value.targets != before) store.saveTargets(_state.value.targets)
     }
 
     private fun describeLanding(aimedAt: TablePoint, landing: Landing): String = when (landing) {
@@ -490,7 +515,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
                 request(Commands.NEW_SHOT_PROGRAM) { it as? RobotEvent.ShotProgramCleared }
                 shots.forEachIndexed { i, shot ->
                     _state.update { it.copy(upload = UploadState(i + 1, total)) }
-                    val added = request(Commands.addShot(shot)) { it as? RobotEvent.ShotAdded }
+                    val added = request(Commands.addShot(shot, _state.value.robot.stepMode)) { it as? RobotEvent.ShotAdded }
                     if (added.index != i + 1 || added.shot != shot) throw ProgramRefused("The robot got shot ${i + 1} wrong. Try again.")
                 }
                 _state.update { it.copy(upload = UploadState(total - 1, total)) }
@@ -730,11 +755,12 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * The firmware doesn't answer 't', so the app keeps count of the tilt itself. Never below home: the gun rests on a
-     * stop there, and the firmware stops at home too.
+     * The firmware doesn't answer 't', so the app keeps count of the tilt itself. Never below home, where the gun rests on
+     * a stop, nor above t800 (at 1/8 step): the firmware stops at both too.
      */
     private fun moveTiltBy(steps: Long) {
-        val move = maxOf(steps, -_state.value.robot.tiltSteps)
+        val robot = _state.value.robot
+        val move = steps.coerceIn(-robot.tiltSteps, Commands.maxTiltSteps(robot.stepMode) - robot.tiltSteps)
         if (move == 0L) return
         if (send(Commands.tilt(move.toInt()))) {
             _state.update { it.copy(robot = it.robot.copy(tiltSteps = it.robot.tiltSteps + move)) }
