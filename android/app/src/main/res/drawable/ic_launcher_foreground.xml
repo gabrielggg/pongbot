@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A ping-pong table seen from above, with the net and an orange ball. 108x108 adaptive icon, artwork inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Table -->
+    <path android:fillColor="#2F6FE0" android:pathData="M36,30h36a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-36a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
+    <!-- White border -->
+    <path android:fillColor="#FFFFFF" android:pathData="M36,30h36a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-36a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4zM36,32.5a1.5,1.5 0,0 0,-1.5 1.5v40a1.5,1.5 0,0 0,1.5 1.5h36a1.5,1.5 0,0 0,1.5 -1.5v-40a1.5,1.5 0,0 0,-1.5 -1.5z" android:fillType="evenOdd" />
+    <!-- Center line -->
+    <path android:fillColor="#CFE0FF" android:pathData="M53.4,32.5h1.2v43h-1.2z" />
+    <!-- Net -->
+    <path android:fillColor="#FFFFFF" android:pathData="M29,52.5h50v3h-50z" />
+    <!-- Ball -->
+    <path android:fillColor="#FF8A1F" android:pathData="M63,66m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+</vector>
