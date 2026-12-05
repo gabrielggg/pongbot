@@ -83,6 +83,17 @@ class AimModelTest {
     }
 
     @Test
+    fun theLongTopspinPresetStartsAtTheFarEnd() {
+        val model = AimModel(Calibration())
+        val longTopspin = SpinChoice.of(BuiltInPresets.shots.first { it.name == "Long topspin" })
+        // Not tested yet: its tilt is taken to land long, which fits about 8.4 m/s, scaled from the one-wheel shots
+        assertEquals(480, model.aim(longCenter, longTopspin, 8).tiltSteps)
+        assertEquals(8.4, model.depthFit(longTopspin, 2.3, 8).speed!!, 0.2)
+        val mid = model.aim(TablePoint(Table.MID, 0.0), longTopspin, 8).tiltSteps
+        assertTrue("mid-table at $mid", mid in 420..445)
+    }
+
+    @Test
     fun wheelsWithoutATiltStartBetweenTheTestedShots() {
         val model = AimModel(Calibration())
         val tilt = model.aim(longCenter, noSpin, 8).tiltSteps

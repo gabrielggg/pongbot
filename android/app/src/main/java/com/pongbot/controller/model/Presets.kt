@@ -58,9 +58,14 @@ object BuiltInPresets {
         DrillPreset("Footwork", ProgramSpec(1, 1, 1, 1.0), builtIn = true),
     )
 
-    /** Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. */
+    /**
+     * Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. Long topspin is a
+     * guess from them: the two one-wheel shots came out at about 0.0084 m/s per wheel unit, so B1000 b0 should fly at
+     * about 8.4 m/s and reach the far end at about t480. Test balls tell the app how it really flies.
+     */
     val shots = listOf(
         ShotPreset("Topspin", top = 750, bottom = 0, tilt = 500, builtIn = true, tested = true),
+        ShotPreset("Long topspin", top = 1000, bottom = 0, tilt = 480, builtIn = true),
         ShotPreset("Backspin", top = 500, bottom = 600, tilt = 450, builtIn = true, tested = true),
         ShotPreset("Short backspin", top = 0, bottom = 600, tilt = 500, builtIn = true, tested = true),
         ShotPreset("No spin", top = 600, bottom = 600, tilt = null, builtIn = true),
