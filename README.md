@@ -265,11 +265,11 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 ### Tilt: `t`
 
-**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.093°, so `t100` is about 9°. No reply.
+**`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.074°, so `t100` is about 7.4°. No reply.
 
-Tilt never goes below home. On pongbot, tilt's home is where the gun rests on its stop: 53° up from straight down, 37° below level. `t400` turns it those 37° to level (measured). The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, calibrate (`h`) with the gun resting on its stop.
+Tilt never goes below home. On pongbot, tilt's home is where the gun rests on its stop: 30° below level, 60° up from straight down (measured). With the tilt's 64/21 gears, 400 steps turn the gun 29.5°, so `t406` makes it level. The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, calibrate (`h`) with the gun resting on its stop.
 
-Tilt never goes above `t700` either, counted at 1/8 step from that rest position: 65° up from rest, 28° above level (`TILT_MAX_EIGHTH_STEPS`). A `t` move that would go higher stops at `t700`, and a shot asking for more is refused. In other step modes the top is the same angle: `t1400` at 1/16 step, `t350` at 1/4 step.
+Tilt never goes above `t700` either, counted at 1/8 step from that rest position: 51.7° up from rest, 21.7° above level (`TILT_MAX_EIGHTH_STEPS`). A `t` move that would go higher stops at `t700`, and a shot asking for more is refused. In other step modes the top is the same angle: `t1400` at 1/16 step, `t350` at 1/4 step.
 
 ### Calibration, drivers and step mode: `h`, `e`, `m`
 
@@ -346,7 +346,7 @@ Pan angle: 0.000º
 Tilt angle: 0.000º
 Slider position: 0.000mm
 Pan max steps/s: 75294.117
-Tilt max steps/s: 21621.621
+Tilt max steps/s: 27089.947
 Slider max steps/s: 34.412
 Pan max speed: 2000.000º/s
 Tilt max speed: 2000.000º/s
@@ -357,7 +357,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.7.0
+Version: 3.7.1
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -430,9 +430,9 @@ In `panTiltMount.h`:
 | `BALL_SEARCH_MAX_MM` | 120 | How far the turret turns without a ball before feeding stops |
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
-| `TILT_ACCELERATION` | 188 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step) |
+| `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step), as in the original firmware |
 | `PAN_GEAR_RATIO` | 144/17 | Pan gear reduction (teeth) |
-| `TILT_GEAR_RATIO` | 2.432 | Tilt motor turns per tilt turn. Measured: `t400` turns the gun 37° at 1/8 step, from its rest (53° up from straight down) to level. To set it from your own measurement: steps for the turn × 360 ÷ (degrees turned × 1600) |
+| `TILT_GEAR_RATIO` | 3.048 | Tilt motor turns per tilt turn: 64/21 teeth, as on the original head, so 400 steps turn the gun 29.5° at 1/8 step. On pongbot the gun rests 30° below level (measured), so `t406` makes it level. To set it from your own measurement: steps for the turn × 360 ÷ (degrees turned × 1600) |
 | `DEFAULT_PAN_TILT_STEP_MODE` | `EIGHTH_STEP` | Pan/tilt step mode in the default settings |
 | `BAUD_RATE` | 9600 | Serial speed |
 | `MAX_STRING_LENGTH` | 32 | Longest command value. A longer command is rejected |
@@ -447,7 +447,7 @@ In `panTiltMount.cpp`:
 | `WHEEL_SPIN_UP_MS` | 1000 | Wait for the wheels after a shot changes their speeds, before its first ball |
 | `MAX_PROGRAM_STEPS` | 16 | Most shots in a shot program |
 | `MAX_SHOT_POSITION` | 3000 | Largest pan position a shot can ask for, in steps from home |
-| `TILT_MAX_EIGHTH_STEPS` | 700 | Highest tilt, in steps from home at 1/8 step (scaled for other step modes): 28° above level on pongbot |
+| `TILT_MAX_EIGHTH_STEPS` | 700 | Highest tilt, in steps from home at 1/8 step (scaled for other step modes): 21.7° above level on pongbot |
 | `DC_MOTOR_MAX_PWM` | 2048 | Highest wheel speed, half the PCA9685's 4095: stronger makes the robot vibrate too much |
 | `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
