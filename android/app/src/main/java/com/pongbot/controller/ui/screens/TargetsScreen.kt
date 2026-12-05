@@ -361,8 +361,9 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
     SectionCard(title = "Aim", subtitle = "Gets better with every test ball", icon = PongIcons.Aim) {
         Text(
             "The robot starts from the shots measured in your videos, in metres from the robot's end line: Topspin (B750 b0) " +
-                "level at t400 bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 " +
-                "1.96 m. A flight model of the gun works out the rest. " +
+                "at t500 bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m. " +
+                "All three went out at p400 and came down about 3° further right than that points, so left and right start " +
+                "with that correction. A flight model of the gun works out the rest. " +
                 "Pick a target, fire a test ball and tap where it landed: each mark corrects the height for that spin, and left " +
                 "and right for all spins.",
             style = MaterialTheme.typography.bodySmall,
@@ -373,9 +374,9 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
             AimStat("Test balls", "${calibration.tests.size}", if (landed == calibration.tests.size) "all marked on the table" else "$landed on the table", Modifier.weight(1f))
             AimStat(
                 "Left / right",
-                if (pan.tests == 0) "Not yet" else formatDegrees(pan.offsetDeg),
+                formatDegrees(pan.offsetDeg),
                 when {
-                    pan.tests == 0 -> "no marks yet"
+                    pan.tests == 0 -> "from your videos"
                     abs(pan.scale - 1) < 0.03 -> "added to every aim"
                     else -> String.format(Locale.US, "added, and turns ×%.2f", pan.scale)
                 },

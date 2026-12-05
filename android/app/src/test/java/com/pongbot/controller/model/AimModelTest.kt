@@ -72,14 +72,14 @@ class AimModelTest {
         val top = model.aim(videoSpot, topspin, 8)
         val back = model.aim(backSpot, backspin, 8)
         val short = model.aim(shortBackSpot, shortBackspin, 8)
-        assertEquals(400, top.tiltSteps)
+        assertEquals(500, top.tiltSteps)
         assertEquals(450, back.tiltSteps)
         assertEquals(500, short.tiltSteps)
         assertTrue(back.warnings.isEmpty() && short.warnings.isEmpty())
         assertEquals(0, top.depthTests)
         assertTrue(top.warnings.isEmpty())
-        // The video's ball went out at about p400; aiming at its bounce comes out close
-        assertTrue("pan ${top.panSteps}", top.panSteps in 380..450)
+        // The videos' balls all went out at p400; aiming at their bounces comes out within about a degree of it
+        for (aim in listOf(top, back, short)) assertTrue("pan ${aim.panSteps}", abs(aim.panSteps - 400) <= 45)
     }
 
     @Test
@@ -89,7 +89,8 @@ class AimModelTest {
         // No spin is between the tested topspin and backspin, much nearer the backspin
         val top = model.aim(longCenter, topspin, 8).tiltSteps
         val back = model.aim(longCenter, backspin, 8).tiltSteps
-        assertTrue("no spin starts at $tilt, between $top and $back", tilt in (top + 1) until back && back - tilt < tilt - top)
+        assertTrue("no spin starts at $tilt, between $top and $back", tilt in (minOf(top, back) + 1) until maxOf(top, back))
+        assertTrue("nearer the backspin", abs(tilt - back) < abs(tilt - top))
     }
 
     @Test
@@ -97,13 +98,19 @@ class AimModelTest {
         val calibration = Calibration()
         val target = TablePoint(Table.LONG, -Table.SIDE)
         val aim = AimModel(calibration).aim(target, topspin, 8)
-        // From the gun (25 cm over the table, 38 cm right of center), turned from home, which points at the far end's middle
-        val direction = Math.toDegrees(atan2(-0.5 - 0.38, Table.LONG - 0.25))
+        // The tested shots came down about 3° right of where p400 points: pan starts with that correction
+        assertEquals(-3.0, AimModel.TESTED_PAN_OFFSET, 0.1)
+        // From the gun, 25 cm over the table on the center line
+        val direction = Math.toDegrees(atan2(-0.5, Table.LONG - 0.25))
+        assertEquals(direction + AimModel.TESTED_PAN_OFFSET, aim.panDeg, 0.05)
+        // A robot in a corner turns from home, which points at the far end's middle
+        val corner = calibration.copy(gunLateral = 0.38)
+        val fromCorner = Math.toDegrees(atan2(-0.5 - 0.38, Table.LONG - 0.25))
         val home = Math.toDegrees(atan2(-0.38, Table.LENGTH - 0.25))
-        assertEquals(direction - home, aim.panDeg, 0.05)
+        assertEquals(fromCorner - home + AimModel.TESTED_PAN_OFFSET, AimModel(corner).aim(target, topspin, 8).panDeg, 0.05)
         // Home straight down the table instead: the whole direction
-        val straight = AimModel(calibration.copy(homeAtCenter = false)).aim(target, topspin, 8)
-        assertEquals(direction, straight.panDeg, 0.05)
+        val straight = AimModel(corner.copy(homeAtCenter = false)).aim(target, topspin, 8)
+        assertEquals(fromCorner + AimModel.TESTED_PAN_OFFSET, straight.panDeg, 0.05)
     }
 
     @Test
@@ -113,31 +120,33 @@ class AimModelTest {
         val mid = model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps
         val long = model.aim(longCenter, topspin, 8).tiltSteps
         assertTrue("short $short < mid $mid < long $long", short < mid && mid < long)
-        // The far corner (away from the robot's side) is further from the gun than the middle of the end line
+        // A far corner is further from the gun than the middle of the end line
         assertTrue(model.aim(TablePoint(Table.LONG, -0.6), topspin, 8).tiltSteps > long)
-        // The backspin ball is slower (6.7 m/s against 8.9), so it needs a bigger change of tilt for the same change of length
+        // The topspin ball is slower (6.2 m/s against 6.9) and dives, so it needs a bigger change of tilt for the same
+        // change of length
         val topDrop = long - short
         val backDrop = model.aim(longCenter, backspin, 8).tiltSteps - model.aim(TablePoint(Table.SHORT, 0.0), backspin, 8).tiltSteps
-        assertTrue("backspin drop $backDrop > topspin drop $topDrop", backDrop > topDrop)
+        assertTrue("topspin drop $topDrop > backspin drop $backDrop", topDrop > backDrop)
     }
 
     @Test
     fun startingHeightsFromTheFlightModel() {
         val model = AimModel(Calibration())
-        // Gun 34 cm up, 25 cm over the table, each spin landing where the videos showed: topspin level at t400 (about
-        // 8.9 m/s), backspin 4.6° up at t450 (6.7 m/s), short backspin 9.25° up at t500 (5 m/s)
-        assertEquals(471.0, model.aim(TablePoint(Table.LONG, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(426.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(455.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(496.0, model.aim(TablePoint(1.90, 0.0), shortBackspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(8.9, model.depthFit(topspin, 2.3, 8).speed!!, 0.1)
-        assertEquals(6.7, model.depthFit(backspin, 2.3, 8).speed!!, 0.1)
-        assertEquals(5.0, model.depthFit(shortBackspin, 1.7, 8).speed!!, 0.1)
-        // The net stops shorter balls: topspin reaches down to about 1.84 m from the robot's end line, backspin 1.81 m,
-        // and the slower short backspin 1.70 m
-        assertEquals(1.84, model.shortestDepth(topspin, 8)!!, 0.02)
+        // Gun 34 cm up, 25 cm over the table on the center line, each spin landing where the videos showed: topspin
+        // 9.25° up at t500 (about 6.2 m/s), backspin 4.6° up at t450 (6.9 m/s), short backspin 9.25° up at t500 (5.1 m/s)
+        assertEquals(605.0, model.aim(TablePoint(Table.LONG, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(522.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(442.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(498.0, model.aim(TablePoint(Table.LONG, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(476.0, model.aim(TablePoint(1.90, 0.0), shortBackspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(6.2, model.depthFit(topspin, 2.3, 8).speed!!, 0.1)
+        assertEquals(6.9, model.depthFit(backspin, 2.3, 8).speed!!, 0.1)
+        assertEquals(5.1, model.depthFit(shortBackspin, 1.7, 8).speed!!, 0.1)
+        // The net stops shorter balls: topspin reaches down to about 1.72 m from the robot's end line, backspin 1.81 m,
+        // and the short backspin 1.71 m
+        assertEquals(1.72, model.shortestDepth(topspin, 8)!!, 0.02)
         assertEquals(1.81, model.shortestDepth(backspin, 8)!!, 0.02)
-        assertEquals(1.70, model.shortestDepth(shortBackspin, 8)!!, 0.02)
+        assertEquals(1.71, model.shortestDepth(shortBackspin, 8)!!, 0.02)
     }
 
     @Test
@@ -160,11 +169,11 @@ class AimModelTest {
         val measured = AimModel(Calibration())
         val other = AimModel(Calibration(tilt = TiltGeometry(restAngle = 37.5)))
         // The tested shot stays where it was tested; how far each step moves the ball changes
-        assertEquals(400, measured.aim(videoSpot, topspin, 8).tiltSteps)
-        assertEquals(400, other.aim(videoSpot, topspin, 8).tiltSteps)
+        assertEquals(500, measured.aim(videoSpot, topspin, 8).tiltSteps)
+        assertEquals(500, other.aim(videoSpot, topspin, 8).tiltSteps)
         val a = measured.aim(mid, topspin, 8).tiltSteps
         val b = other.aim(mid, topspin, 8).tiltSteps
-        assertTrue("$a and $b", a != b && a in 380..480 && b in 380..480)
+        assertTrue("$a and $b", a != b && a in 480..580 && b in 480..580)
     }
 
     @Test
@@ -243,25 +252,25 @@ class AimModelTest {
     @Test
     fun warnings() {
         val model = AimModel(Calibration())
-        // Shorter than the net lets topspin reach (about 1.85 m): a warning until a test ball lands that short
-        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
+        // Shorter than the net lets topspin reach (about 1.72 m): a warning until a test ball lands that short
+        assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.66, 0.0), topspin, 8).warnings)
         assertFalse(AimWarning.TOO_SHORT in model.aim(TablePoint(Table.MID, 0.0), topspin, 8).warnings)
         assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.72, 0.0), backspin, 8).warnings)
         // The slower short backspin gets there
         assertFalse(AimWarning.TOO_SHORT in model.aim(TablePoint(1.72, 0.0), shortBackspin, 8).warnings)
-        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.78, 0.0))))
-        assertFalse(AimWarning.TOO_SHORT in AimModel(landedShort).aim(TablePoint(1.75, 0.0), topspin, 8).warnings)
+        val landedShort = Calibration().plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.68, 0.0))))
+        assertFalse(AimWarning.TOO_SHORT in AimModel(landedShort).aim(TablePoint(1.66, 0.0), topspin, 8).warnings)
 
-        // Three balls 1° above level landed 1.9 m out, but one a little higher hit the net: aiming there again gets a warning
+        // Three balls 3° above level landed 1.76 m out, but one a little higher hit the net: aiming there again gets a warning
         var calibration = Calibration()
-        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1), Landing.Spot(TablePoint(1.9, 0.0)))) }
-        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 1.5), Landing.Net))
-        val aim = AimModel(netAbove).aim(TablePoint(1.9, 0.0), topspin, 8)
-        assertEquals(level + 1, aim.tiltDeg, 0.5)
+        repeat(3) { calibration = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 3), Landing.Spot(TablePoint(1.76, 0.0)))) }
+        val netAbove = calibration.plus(TestBall(topspin.wheels, 0.0, tilt8(level + 3.5), Landing.Net))
+        val aim = AimModel(netAbove).aim(TablePoint(1.76, 0.0), topspin, 8)
+        assertEquals(level + 3, aim.tiltDeg, 0.5)
         assertTrue(AimWarning.NET in aim.warnings)
         // The same net ball with other wheels: no warning
-        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, tilt8(level + 1.5), Landing.Net))
-        assertFalse(AimWarning.NET in AimModel(otherWheels).aim(TablePoint(1.9, 0.0), topspin, 8).warnings)
+        val otherWheels = calibration.plus(TestBall(backspin.wheels, 0.0, tilt8(level + 3.5), Landing.Net))
+        assertFalse(AimWarning.NET in AimModel(otherWheels).aim(TablePoint(1.76, 0.0), topspin, 8).warnings)
     }
 
     @Test

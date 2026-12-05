@@ -132,7 +132,9 @@ class PresetStore(context: Context) {
                 // Saves from before the robot's place was measured carry the old default, 10 cm behind the end line
                 behindEndLine = o.optDouble("behind", Calibration.DEFAULT_BEHIND_END_LINE)
                     .let { if (version < 3 && it == OLD_DEFAULT_BEHIND) Calibration.DEFAULT_BEHIND_END_LINE else it },
-                gunLateral = o.optDouble("gunLateral", Calibration.DEFAULT_GUN_LATERAL),
+                // Saves from before the gun was known to sit on the center line carry the old default, 38 cm right
+                gunLateral = o.optDouble("gunLateral", Calibration.DEFAULT_GUN_LATERAL)
+                    .let { if (version < 4 && it == OLD_DEFAULT_GUN_LATERAL) Calibration.DEFAULT_GUN_LATERAL else it },
                 homeAtCenter = o.optBoolean("homeAtCenter", true),
                 gunHeight = o.optDouble("gunHeight", Calibration.DEFAULT_GUN_HEIGHT),
                 tilt = TiltGeometry(
@@ -258,7 +260,8 @@ class PresetStore(context: Context) {
         const val OLD_TILT_GEAR_RATIO = 64.0 / 21.0
         const val OLD_DEFAULT_LEVEL = 500
         const val OLD_DEFAULT_BEHIND = 0.10
-        const val CALIBRATION_VERSION = 3
+        const val OLD_DEFAULT_GUN_LATERAL = 0.38
+        const val CALIBRATION_VERSION = 4
         const val KEY_DEVICE_ADDRESS = "device_address"
         const val KEY_DEVICE_NAME = "device_name"
     }

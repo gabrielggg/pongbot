@@ -88,9 +88,12 @@ data class Calibration(
     fun plus(test: TestBall) = copy(tests = (tests + test).takeLast(MAX_TESTS))
 
     companion object {
-        /** Pongbot sits on the table at its end: the gun's mouth is about 25 cm over the table, 38 cm right of center. */
+        /**
+         * Pongbot sits on the table at its end: the gun's mouth is about 25 cm over the table, on the center line. The gun
+         * isn't centered on the robot's body, so the body sits a little to one side.
+         */
         const val DEFAULT_BEHIND_END_LINE = -0.25
-        const val DEFAULT_GUN_LATERAL = 0.38
+        const val DEFAULT_GUN_LATERAL = 0.0
         const val DEFAULT_GUN_HEIGHT = 0.34
         const val MAX_TESTS = 200
     }
@@ -169,18 +172,19 @@ class DepthFit(
  *
  * Pan points the robot at the spot. Tilt sets how far the ball flies. That distance depends on the wheels, so each
  * pair of wheel speeds gets its own line of distance against tilt:
- *  - It starts at the shots measured from video, as metres from the robot's end line: Topspin (B750 b0) at t400
+ *  - It starts at the shots measured from video, as metres from the robot's end line: Topspin (B750 b0) at t500
  *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m. Other wheels
  *    start from their preset's tilt (taken to land long), or between the two tested shots nearest in spin.
  *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t400
  *    is level, so t500 is about 9° up and t450 about 5° up), it finds the ball speed that lands the tested shot there
- *    (about 8.9 m/s for the topspin, 6.7 for the backspin, 5 for the short backspin), then how far that ball flies at
- *    every other angle: about 8 cm further per degree of tilt (10.8 steps) for the topspin, 4 cm for the short
- *    backspin. The net stops balls aimed shorter than about 1.84 m from the robot's end line with the topspin, 1.81 m
- *    with the backspin and 1.70 m with the short backspin. Shorter balls need slower wheels.
+ *    (about 6.2 m/s for the topspin, 6.9 for the backspin, 5.1 for the short backspin), then how far that ball flies
+ *    at every other angle: about 5 cm further per degree of tilt (10.8 steps) for the topspin and the short backspin,
+ *    8 cm for the backspin. The net stops balls aimed shorter than about 1.72 m from the robot's end line with the
+ *    topspin, 1.81 m with the backspin and 1.71 m with the short backspin. Shorter balls need slower wheels.
  *  - If the flight model can't make a shot land at its tested spot, a straight line with a typical slope stands in.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
- *    Test balls also correct pan, for all wheels together.
+ *    Test balls also correct pan, for all wheels together. Before any, pan carries the correction the tested shots
+ *    ask for: they all came down about 3° right of where p400 points ([TESTED_PAN_OFFSET]).
  */
 class AimModel(private val calibration: Calibration) {
     private val panFit: PanFit by lazy { fitPan() }
@@ -340,7 +344,7 @@ class AimModel(private val calibration: Calibration) {
         var s01 = 0.0
         var s11 = priorO
         var r0 = priorS * 1.0
-        var r1 = 0.0
+        var r1 = priorO * TESTED_PAN_OFFSET
         for ((direction, pan) in pairs) {
             s00 += w * direction * direction
             s01 += w * direction
@@ -377,14 +381,14 @@ class AimModel(private val calibration: Calibration) {
         return Anchor(a.tiltSteps + (b.tiltSteps - a.tiltSteps) * f, TablePoint(a.landing.depth + (b.landing.depth - a.landing.depth) * f, 0.0))
     }
 
-    /** A shot tried on the robot: wheels, tilt (steps from home at 1/8 step) and where it landed. */
-    data class TestedShot(val top: Int, val bottom: Int, val tiltSteps: Int, val landing: TablePoint)
+    /** A shot tried on the robot: wheels, tilt and pan (steps from home at 1/8 step) and where it landed. */
+    data class TestedShot(val top: Int, val bottom: Int, val tiltSteps: Int, val landing: TablePoint, val panSteps: Int = 400)
 
     companion object {
         val TESTED = listOf(
-            // Measured from video: B750 b0 at t400 (gun level), pan toward the robot's side, bounced 2.03 m from the
-            // robot's end line, 66 cm past the net, 29 cm in from the side line
-            TestedShot(750, 0, 400, TablePoint(2.03, 0.47)),
+            // Measured from video: B750 b0 at t500 (9° up), pan toward the robot's side, bounced 2.03 m from the robot's
+            // end line, 66 cm past the net, 29 cm in from the side line, about 10 frames (0.33 s) after leaving the gun
+            TestedShot(750, 0, 500, TablePoint(2.03, 0.47)),
             // Measured from video: B500 b600 at t450 (p400), seven balls bounced 2.0 to 2.3 m from the robot's end line:
             // 2.2 m, 83 cm past the net, 30 cm in from the side line
             TestedShot(500, 600, 450, TablePoint(2.20, 0.46)),
@@ -393,10 +397,24 @@ class AimModel(private val calibration: Calibration) {
             TestedShot(0, 600, 500, TablePoint(1.96, 0.39)),
         )
 
+        /** Where the gun stood for the tested shots: 25 cm over the table on the center line. */
+        private val TESTED_GUN = Calibration(behindEndLine = -0.25, gunLateral = 0.0, homeAtCenter = true)
+
+        /**
+         * The pan correction the tested shots ask for before any test ball, in degrees. All three went out at p400
+         * (10.6°) from the gun on the center line and came down 13 to 15° to the right, as if pan's home pointed about
+         * 3° right of straight down the table. Test balls take over from here.
+         */
+        val TESTED_PAN_OFFSET: Double by lazy {
+            TESTED.map { shot ->
+                shot.panSteps / Geometry.panStepsPerDegree(8) - (TESTED_GUN.directionTo(shot.landing) - TESTED_GUN.homeDirection)
+            }.average()
+        }
+
         /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */
         const val SHORT_DEPTH = 2.0
         private const val MAX_TILT_BELOW_ANCHOR = 25.0
-        private const val MAX_TILT_ABOVE_ANCHOR = 15.0
+        private const val MAX_TILT_ABOVE_ANCHOR = 20.0
         private const val SAME_HEIGHT_DEG = 0.25
         private const val REACH_SLACK = 0.02
         private const val LANDED_THIS_SHORT = 0.05

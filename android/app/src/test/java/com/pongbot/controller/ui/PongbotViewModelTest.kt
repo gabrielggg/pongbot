@@ -143,6 +143,10 @@ class PongbotViewModelTest {
         // ... and the old default robot place (10 cm behind the end line) moves to the measured one, 25 cm over the table
         assertEquals(-0.25, reload("""{"version":2,"behind":0.1,"levelTilt":400,"tests":[]}""").behindEndLine, 1e-9)
         assertEquals(0.1, reload("""{"version":3,"behind":0.1,"levelTilt":400,"tests":[]}""").behindEndLine, 1e-9)
+        // ... and the old default gun place, 38 cm right of center, moves to the center line, where the gun really is
+        assertEquals(0.0, reload("""{"version":3,"behind":-0.25,"gunLateral":0.38,"levelTilt":400,"tests":[]}""").gunLateral, 1e-9)
+        assertEquals(0.38, reload("""{"version":4,"behind":-0.25,"gunLateral":0.38,"levelTilt":400,"tests":[]}""").gunLateral, 1e-9)
+        assertEquals(0.2, reload("""{"version":3,"behind":-0.25,"gunLateral":0.2,"levelTilt":400,"tests":[]}""").gunLateral, 1e-9)
         // Today's saves keep steps, and the tilt settings
         vm.setLevelTilt(480)
         vm.setRestAngle(40.0)
