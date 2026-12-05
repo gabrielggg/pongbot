@@ -94,6 +94,24 @@ class TrainingTest {
     }
 
     @Test
+    fun wheelsNeverGoAboveHalfPower() {
+        fun strongest(m: AimModel) = styles.maxOf { style ->
+            listOf(1.6, 2.0, 2.4, Table.MAX_TARGET_DEPTH).maxOf { d ->
+                listOf(-0.73, 0.0, 0.73).maxOf { lat -> m.styleShot(style, TablePoint(d, lat))!!.let { maxOf(it.top, it.bottom) } }
+            }
+        }
+        // Before any test balls the strongest wheel anywhere is about 1300, for advanced topspin at the far end
+        assertTrue(strongest(model) in 1100..1400)
+        // Test balls saying the wheels are much weaker than thought still can't push any past 2048
+        var weak = Calibration()
+        repeat(20) { weak = weak.plus(TestBall(Wheels(1500, 0), 0.0, 450.0, Landing.Spot(TablePoint(1.9, 0.0)))) }
+        val weakModel = AimModel(weak)
+        assertTrue(weakModel.wheelSpeed()!!.fast < model.wheelSpeed()!!.fast * 0.8)
+        assertTrue(strongest(weakModel) <= Commands.PWM_MAX)
+        assertEquals(2048, Commands.PWM_MAX)
+    }
+
+    @Test
     fun testBallsWithAnyWheelsTeachTheSpeedsOfAll() {
         val style = ShotStyle(SpinKind.TOPSPIN, Level.INTERMEDIATE)
         val spot = TablePoint(2.2, 0.0)

@@ -99,7 +99,7 @@ fun SpinView(top: Int, bottom: Int, modifier: Modifier = Modifier) {
 private const val STILL_FRAME_MS = 300L
 
 /** Wheel rotation shown on screen: full PWM turns it twice a second, so the direction is easy to follow. */
-private fun degreesPerSecond(pwm: Int): Float = pwm.toFloat() / Commands.PWM_MAX * 720f
+private fun degreesPerSecond(pwm: Int): Float = pwm.toFloat() / Commands.PWM_FULL * 720f
 
 private fun DrawScope.drawWheel(center: Offset, radius: Float, angle: Float, pwm: Int, dp: Float) {
     val rim = when {

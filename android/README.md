@@ -114,7 +114,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 ### Spin
 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
-- **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
+- **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −2048 to 2048: at most half power, as stronger makes the robot vibrate too much (firmware 3.6.4 clamps there too). The percentage is of full power, so 2048 shows as 50 %. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
 - **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`). Tilt stays between home and `t700` (28° above level), as the firmware does from 3.6.3. The manual Short backspin aimed at the far end would need about `t716`, so it gets an out-of-reach warning there.
 - **Shots:** **Topspin** (`B750 b0 t500`, a mid-table ball), **Backspin** (`B500 b600 t450`, a long ball) and **Short backspin** (`B0 b600 t500`) are the tested settings. **Long topspin** (`B1000 b0 t480`) is worked out from them and not tested yet. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 

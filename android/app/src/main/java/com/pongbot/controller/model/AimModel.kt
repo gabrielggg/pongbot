@@ -204,6 +204,13 @@ data class WheelSpeed(val fast: Double, val slow: Double) {
         }
     }
 
+    /** The fastest ball these wheel speeds allow with spin [ratio], the faster wheel at the firmware's limit. */
+    fun maxSpeed(ratio: Double): Double {
+        val r = ratio.coerceIn(-1.0, 1.0)
+        val k = if (r >= 0) (1 - r) / (1 + r) else (1 + r) / (1 - r)
+        return Commands.PWM_MAX * (fast + slow * k)
+    }
+
     companion object {
         const val WHEEL_ROUNDING = 5
     }
@@ -472,8 +479,9 @@ class AimModel(private val calibration: Calibration) {
             angle = angleFor(speed, spin, range, lowest, topDeg, height, netDistance) ?: lowest
             // Even just over the net it comes down further than the spot: too close to the net for this ball
             reachable = (landing(speed, angle) ?: Double.MAX_VALUE) <= range + REACH_SLACK
-        } else if (speed > ShotStyle.MAX_SPEED) {
-            speed = ShotStyle.MAX_SPEED
+        } else if (speed > minOf(ShotStyle.MAX_SPEED, wheels.maxSpeed(style.spinRatio))) {
+            // Too long for the fastest ball, or for the wheels at half power: a higher arc
+            speed = minOf(ShotStyle.MAX_SPEED, wheels.maxSpeed(style.spinRatio))
             angle = angleFor(speed, spin, range, style.launchDeg, topDeg, height, netDistance) ?: topDeg.also { reachable = false }
         }
         val (top, bottom) = wheels.wheelsFor(speed, style.spinRatio)

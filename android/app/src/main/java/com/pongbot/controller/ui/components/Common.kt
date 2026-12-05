@@ -201,6 +201,6 @@ fun formatDegrees(degrees: Double): String {
 }
 
 /** A wheel's PWM as a percentage of full speed, with its sign. */
-fun formatPercent(pwm: Int): String = "${(pwm * 100.0 / Commands.PWM_MAX).roundToInt()}%"
+fun formatPercent(pwm: Int): String = "${(pwm * 100.0 / Commands.PWM_FULL).roundToInt()}%"
 
 fun formatSteps(steps: Long): String = if (steps > 0) "+$steps" else "$steps"

@@ -64,7 +64,11 @@ data class ShotProgramInfo(val shots: Int, val ballsPerRound: Int, val secondsPe
 object Commands {
     const val MAX_SECONDS_PER_BALL = 60.0
     const val MAX_FEED_PAUSE_MS = 30000
-    const val PWM_MAX = 4095
+    /** The motors' full power (the PCA9685's 4095), for showing power as a percentage. */
+    const val PWM_FULL = 4095
+
+    /** The highest wheel speed the firmware allows (DC_MOTOR_MAX_PWM): half power, as stronger makes the robot vibrate. */
+    const val PWM_MAX = 2048
     val STEP_MODES = listOf(1, 2, 4, 8, 16)
 
     /** The firmware's MAX_SHOT_POSITION and MAX_PROGRAM_STEPS. */
@@ -98,7 +102,7 @@ object Commands {
         require(shot.pan in -MAX_SHOT_POSITION..MAX_SHOT_POSITION && shot.tilt in 0..maxTilt) {
             "Pan within $MAX_SHOT_POSITION steps of home, tilt 0 to $maxTilt (never below home, never above t700 at 1/8 step)"
         }
-        require(shot.top in -PWM_MAX..PWM_MAX && shot.bottom in -PWM_MAX..PWM_MAX) { "Wheel speeds are -4095 to 4095" }
+        require(shot.top in -PWM_MAX..PWM_MAX && shot.bottom in -PWM_MAX..PWM_MAX) { "Wheel speeds are -$PWM_MAX to $PWM_MAX (half power)" }
         require(shot.balls in 1..9) { "1 to 9 balls per shot" }
         return "a${shot.pan},${shot.tilt},${shot.top},${shot.bottom},${shot.balls}"
     }

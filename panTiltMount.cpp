@@ -35,7 +35,8 @@
 #define DC_MOTOR_3_IN1 4 //Former turret motor, replaced by the slider stepper: kept switched off
 #define DC_MOTOR_3_IN2 5
 
-#define PWM_MAX 4095
+#define PWM_MAX 4095 //The PCA9685's full duty
+#define DC_MOTOR_MAX_PWM 2048 //The wheels never go above half power: stronger makes the robot vibrate too much
 
 static AccelStepper stepper_pan(AccelStepper::DRIVER, PIN_STEP_PAN, PIN_DIRECTION_PAN);
 static AccelStepper stepper_tilt(AccelStepper::DRIVER, PIN_STEP_TILT, PIN_DIRECTION_TILT);
@@ -320,7 +321,7 @@ static void toggleSteppersEnabled(void){
 struct DcMotor {
     uint8_t in1;
     uint8_t in2;
-    int16_t speed; //What the motor is set to now: -PWM_MAX..PWM_MAX, 0 = coasting
+    int16_t speed; //What the motor is set to now: -DC_MOTOR_MAX_PWM..DC_MOTOR_MAX_PWM, 0 = coasting
     int16_t pendingSpeed; //Applied when braking ends
     bool braking;
     unsigned long brakeStart;
@@ -346,7 +347,7 @@ static void writeDcMotor(uint8_t in1, uint8_t in2, int speed){
 
 //Returns true if the motor has to brake before it can turn the new way
 static bool setDcMotorSpeed(DcMotor &motor, long speed){
-    speed = constrain(speed, -PWM_MAX, PWM_MAX);
+    speed = constrain(speed, -DC_MOTOR_MAX_PWM, DC_MOTOR_MAX_PWM);
     if(motor.braking){
         motor.pendingSpeed = speed;
         return true;
@@ -378,7 +379,7 @@ static int dcMotorTarget(const DcMotor &motor){
 }
 
 static void handleWheelCommand(DcMotor &motor, long speed){
-    speed = constrain(speed, -PWM_MAX, PWM_MAX);
+    speed = constrain(speed, -DC_MOTOR_MAX_PWM, DC_MOTOR_MAX_PWM);
     bool braking = setDcMotorSpeed(motor, speed);
     printi((&motor == &top_wheel) ? F("Top motor: ") : F("Bottom motor: "), speed, braking ? F(" (braking first)\n") : F("\n"));
 }
@@ -1015,8 +1016,8 @@ static void handleAddShot(const char *value){
     if(!parseNumberList(value, n, 5)
         || n[0] < -MAX_SHOT_POSITION || n[0] > MAX_SHOT_POSITION
         || n[1] < 0 || n[1] > tiltMaxSteps() //Tilt between home and its highest, see tiltMoveSteps()
-        || n[2] < -PWM_MAX || n[2] > PWM_MAX
-        || n[3] < -PWM_MAX || n[3] > PWM_MAX
+        || n[2] < -DC_MOTOR_MAX_PWM || n[2] > DC_MOTOR_MAX_PWM //Wheels at most half power
+        || n[3] < -DC_MOTOR_MAX_PWM || n[3] > DC_MOTOR_MAX_PWM
         || n[4] < 1 || n[4] > 9){
         printi(F("Invalid shot.\n"));
         return;

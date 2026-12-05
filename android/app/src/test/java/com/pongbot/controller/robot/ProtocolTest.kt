@@ -23,7 +23,7 @@ class CommandsTest {
     @Test
     fun shotPrograms() {
         assertEquals("a-400,500,750,0,2", Commands.addShot(ShotCommand(-400, 500, 750, 0, 2)))
-        assertEquals("a3000,700,-4095,4095,9", Commands.addShot(ShotCommand(3000, 700, -4095, 4095, 9)))
+        assertEquals("a3000,700,-2048,2048,9", Commands.addShot(ShotCommand(3000, 700, -2048, 2048, 9)))
         assertEquals("a-400,0,750,0,1", Commands.addShot(ShotCommand(-400, 0, 750, 0, 1)))
         assertEquals("g2", Commands.runShotProgram(2.0))
         assertEquals("g1.5", Commands.runShotProgram(1.5))
@@ -31,7 +31,10 @@ class CommandsTest {
         assertEquals("n", Commands.NEW_SHOT_PROGRAM)
         assertEquals("g0", Commands.STOP_SHOT_PROGRAM)
         // The longest shot still fits the firmware's 32 characters
-        assertTrue(Commands.addShot(ShotCommand(-3000, 1400, -4095, -4095, 9), 16).length - 1 <= 32)
+        assertTrue(Commands.addShot(ShotCommand(-3000, 1400, -2048, -2048, 9), 16).length - 1 <= 32)
+        // Wheels at most half power
+        assertTrue(runCatching { Commands.addShot(ShotCommand(0, 500, 2049, 0, 1)) }.isFailure)
+        assertTrue(runCatching { Commands.addShot(ShotCommand(0, 500, 0, -2049, 1)) }.isFailure)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -71,7 +74,7 @@ class CommandsTest {
         assertEquals("t500", Commands.tilt(500))
         assertEquals("B750", Commands.wheel(Wheel.TOP, 750))
         assertEquals("b-300", Commands.wheel(Wheel.BOTTOM, -300))
-        assertEquals("B4095", Commands.wheel(Wheel.TOP, 9999))
+        assertEquals("B2048", Commands.wheel(Wheel.TOP, 9999))
         assertEquals("X150", Commands.maxSpeed(Axis.TURRET, 150.0))
         assertEquals("s90.5", Commands.maxSpeed(Axis.PAN, 90.5))
         assertEquals("S2000", Commands.maxSpeed(Axis.TILT, 2000.0))

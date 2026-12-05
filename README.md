@@ -101,8 +101,8 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 | `i<0 or 1>` | Pan direction: normal or reversed |
 | `I<0 or 1>` | Tilt direction: normal or reversed |
 | `j<0 or 1>` | Turret direction: normal or reversed |
-| `B<-4095 to 4095>` | Top wheel speed (negative turns it backwards) |
-| `b<-4095 to 4095>` | Bottom wheel speed (negative turns it backwards) |
+| `B<-2048 to 2048>` | Top wheel speed (negative turns it backwards), at most half power |
+| `b<-2048 to 2048>` | Bottom wheel speed (negative turns it backwards), at most half power |
 | `U` | Save the settings to EEPROM |
 | `R` | Print a status report |
 
@@ -197,7 +197,7 @@ g0                       stop
 |---|---|---|
 | pan | Pan position in steps from home, the same way round as `p`. −400 is the ball program's left side | −3000 to 3000 |
 | tilt | Tilt position in steps from home, the same way round as `t`: `500` is where `t500` takes the tilt from home (`400` is level on pongbot). Never below home, never above `t700` at 1/8 step | 0 to 700 at 1/8 step (0 to 1400 at 1/16) |
-| top, bottom | Wheel speeds, as for `B` and `b` | −4095 to 4095 |
+| top, bottom | Wheel speeds, as for `B` and `b` | −2048 to 2048 |
 | balls | Balls fired in a row at this shot | 1 to 9 |
 
 - Reply: `Shot 1: pan -400, tilt 500, top 750, bottom 0, 2 balls`
@@ -303,11 +303,11 @@ Speeds and directions take effect straight away. Send `U` to keep them after a r
 
 ### Launcher wheels and spin: `B`, `b`
 
-**`B<speed>`** sets the top wheel and **`b<speed>`** the bottom wheel, as a PWM duty from −4095 to 4095. 0 stops the wheel (it coasts), and `B2048` is about 50 %.
+**`B<speed>`** sets the top wheel and **`b<speed>`** the bottom wheel, as a PWM duty out of 4095. 0 stops the wheel (it coasts). The wheels never go above half power, `B2048` (`DC_MOTOR_MAX_PWM`): stronger makes the robot vibrate too much.
 
 - Positive values turn a wheel the way it has always turned. Negative values turn it the opposite way.
 - When a wheel has to change direction, it's braked for 500 ms first, then started the other way. A new speed sent during those 500 ms is applied when the braking ends.
-- Values outside −4095 to 4095 are clamped.
+- Values outside −2048 to 2048 are clamped, and a shot asking for more is refused.
 - The wheels are off at every power-on, and their speeds aren't saved.
 - Replies: `Top motor: 750`, or `Bottom motor: -300 (braking first)` when the wheel has to change direction.
 
@@ -345,7 +345,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.6.3
+Version: 3.6.4
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -436,6 +436,7 @@ In `panTiltMount.cpp`:
 | `MAX_PROGRAM_STEPS` | 16 | Most shots in a shot program |
 | `MAX_SHOT_POSITION` | 3000 | Largest pan position a shot can ask for, in steps from home |
 | `TILT_MAX_EIGHTH_STEPS` | 700 | Highest tilt, in steps from home at 1/8 step (scaled for other step modes): 28° above level on pongbot |
+| `DC_MOTOR_MAX_PWM` | 2048 | Highest wheel speed, half the PCA9685's 4095: stronger makes the robot vibrate too much |
 | `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
 | `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program or shot program |
