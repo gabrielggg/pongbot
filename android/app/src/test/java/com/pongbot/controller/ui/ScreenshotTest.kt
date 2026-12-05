@@ -125,7 +125,7 @@ object SampleStates {
         link = LinkState(LinkStatus.CONNECTED, "JDY-31"),
         robot = RobotState(
             status = RobotStatus(
-                firmwareVersion = "3.7.0",
+                firmwareVersion = "3.7.1",
                 driversEnabled = true,
                 calibrated = true,
                 stepMode = 8,

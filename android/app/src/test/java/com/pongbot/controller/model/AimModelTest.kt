@@ -92,10 +92,10 @@ class AimModelTest {
     fun theLongTopspinPresetReachesTheFarEndNearItsTilt() {
         val model = AimModel(Calibration())
         val longTopspin = SpinChoice.of(BuiltInPresets.shots.first { it.name == "Long topspin" })
-        // Not tested: its ball speed comes from its wheels, about 8.3 m/s, which reaches the far end near its t480
+        // Not tested: its ball speed comes from its wheels, about 8.9 m/s, which reaches the far end near its t480
         val far = model.aim(longCenter, longTopspin, 8)
         assertFalse(far.tested)
-        assertEquals(8.35, far.speed!!, 0.1)
+        assertEquals(8.9, far.speed!!, 0.1)
         assertTrue("far end at ${far.tiltSteps}", far.tiltSteps in 474..494)
         val mid = model.aim(TablePoint(Table.MID, 0.0), longTopspin, 8).tiltSteps
         assertTrue("mid-table at $mid", mid in 420..445)
@@ -104,18 +104,18 @@ class AimModelTest {
     @Test
     fun wheelsWithoutATestedShotGetTheirSpeedFromTheWheels() {
         val model = AimModel(Calibration())
-        // Fitted to the three tested shots: the faster wheel gives about 0.0083 m/s per unit, the slower about 0.0037
+        // Fitted to the three tested shots: the faster wheel gives about 0.0089 m/s per unit, the slower about 0.0038
         val wheels = model.wheelSpeed()!!
-        assertEquals(0.0083, wheels.fast, 0.0003)
-        assertEquals(0.0037, wheels.slow, 0.0003)
+        assertEquals(0.0089, wheels.fast, 0.0003)
+        assertEquals(0.0038, wheels.slow, 0.0003)
         // ... which gives the tested shots' own speeds back, near enough
         assertEquals(model.depthFit(topspin, 2.0, 8).speed!!, wheels.speedOf(750, 0)!!, 0.15)
         assertEquals(model.depthFit(backspin, 2.0, 8).speed!!, wheels.speedOf(500, 600)!!, 0.15)
         assertEquals(model.depthFit(shortBackspin, 2.0, 8).speed!!, wheels.speedOf(0, 600)!!, 0.15)
-        // No spin with both wheels at 600: about 7.3 m/s, mid-table at about t432
+        // No spin with both wheels at 600: about 7.6 m/s
         val none = model.aim(TablePoint(Table.MID, 0.0), noSpin, 8)
         assertFalse(none.tested)
-        assertEquals(7.25, none.speed!!, 0.1)
+        assertEquals(7.6, none.speed!!, 0.1)
         assertEquals(432.0, none.tiltSteps.toDouble(), 3.0)
         // A wheel turned backwards slows the ball; a ball too slow to work out has no speed
         assertTrue(wheels.speedOf(750, -300)!! < wheels.speedOf(750, 0)!!)
@@ -170,32 +170,35 @@ class AimModelTest {
     fun startingHeightsFromTheFlightModel() {
         val model = AimModel(Calibration())
         // Gun 34 cm up, 25 cm over the table on the center line, each spin landing where the videos showed: topspin
-        // 9.25° up at t500 (about 6.2 m/s), backspin 4.6° up at t450 (6.9 m/s), short backspin 9.25° up at t500 (5.1 m/s)
-        assertEquals(605.0, model.aim(TablePoint(Table.LONG, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(522.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(442.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(498.0, model.aim(TablePoint(Table.LONG, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(476.0, model.aim(TablePoint(1.90, 0.0), shortBackspin, 8).tiltSteps.toDouble(), 2.0)
-        assertEquals(6.2, model.depthFit(topspin, 2.3, 8).speed!!, 0.1)
-        assertEquals(6.9, model.depthFit(backspin, 2.3, 8).speed!!, 0.1)
-        assertEquals(5.1, model.depthFit(shortBackspin, 1.7, 8).speed!!, 0.1)
-        // The net stops shorter balls: topspin reaches down to about 1.72 m from the robot's end line, backspin 1.81 m,
-        // and the short backspin 1.71 m
-        assertEquals(1.72, model.shortestDepth(topspin, 8)!!, 0.02)
-        assertEquals(1.81, model.shortestDepth(backspin, 8)!!, 0.02)
-        assertEquals(1.71, model.shortestDepth(shortBackspin, 8)!!, 0.02)
+        // 6.9° up at t500 (about 6.7 m/s), backspin 3.2° up at t450 (7.2 m/s), short backspin 6.9° up at t500 (5.4 m/s)
+        assertEquals(613.0, model.aim(TablePoint(Table.LONG, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(524.0, model.aim(TablePoint(Table.MID, 0.0), topspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(441.0, model.aim(TablePoint(Table.MID, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(505.0, model.aim(TablePoint(Table.LONG, 0.0), backspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(473.0, model.aim(TablePoint(1.90, 0.0), shortBackspin, 8).tiltSteps.toDouble(), 2.0)
+        assertEquals(6.66, model.depthFit(topspin, 2.3, 8).speed!!, 0.1)
+        assertEquals(7.23, model.depthFit(backspin, 2.3, 8).speed!!, 0.1)
+        assertEquals(5.35, model.depthFit(shortBackspin, 1.7, 8).speed!!, 0.1)
+        // The net stops shorter balls: topspin reaches down to about 1.75 m from the robot's end line, backspin 1.84 m,
+        // and the short backspin 1.74 m
+        assertEquals(1.75, model.shortestDepth(topspin, 8)!!, 0.02)
+        assertEquals(1.835, model.shortestDepth(backspin, 8)!!, 0.02)
+        assertEquals(1.735, model.shortestDepth(shortBackspin, 8)!!, 0.02)
     }
 
     @Test
     fun tiltAnglesCountFromLevel() {
-        val measured = TiltGeometry() // t400 is level, 37° up from the rest at 53°
-        assertEquals(53.0, measured.restAngleShown, 1e-9)
-        assertEquals(400 / 37.0, measured.stepsPerDegree8, 1e-9)
-        assertEquals(0.0, measured.aboveLevel(400.0, 8), 1e-9)
-        assertEquals(9.25, measured.aboveLevel(500.0, 8), 1e-9)
-        assertEquals(4.625, measured.aboveLevel(450.0, 8), 1e-9)
-        assertEquals(0.0, measured.aboveLevel(800.0, 16), 1e-9)
-        val other = TiltGeometry(restAngle = 37.5) // the same 400 steps would turn the gun 52.5°
+        // 64/21 gears: 400 steps turn the gun 29.5°. It rests 30° below level, so t406 is level
+        val measured = TiltGeometry()
+        assertEquals(406, measured.levelSteps)
+        assertEquals(60.0, measured.restAngleShown, 0.05)
+        assertEquals(200 * 8 * (64.0 / 21.0) / 360, measured.stepsPerDegree8, 1e-9)
+        assertEquals(29.5, 400 / measured.stepsPerDegree8, 0.05)
+        assertEquals(0.0, measured.aboveLevel(406.0, 8), 1e-9)
+        assertEquals(6.94, measured.aboveLevel(500.0, 8), 0.01)
+        assertEquals(3.25, measured.aboveLevel(450.0, 8), 0.01)
+        assertEquals(0.0, measured.aboveLevel(812.0, 16), 1e-9)
+        val other = TiltGeometry(levelSteps = 400, restAngle = 37.5) // the same 400 steps would turn the gun 52.5°
         assertEquals(400 / 52.5, other.stepsPerDegree8, 1e-9)
         assertEquals(6.5625, other.aboveLevel(450.0, 8), 1e-9)
     }

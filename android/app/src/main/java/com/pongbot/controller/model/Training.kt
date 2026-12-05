@@ -48,13 +48,13 @@ data class ShotStyle(val kind: SpinKind, val level: Level) {
         val ALL: List<ShotStyle> = listOf(SpinKind.TOPSPIN, SpinKind.BACKSPIN).flatMap { kind -> Level.entries.map { ShotStyle(kind, it) } }
 
         /**
-         * The slowest training ball, m/s, if its wheel at [Commands.START_PWM] (about 4.2 m/s) would be slower: wheels
+         * The slowest training ball, m/s, if its wheel at [Commands.START_PWM] (about 4.4 m/s) would be slower: wheels
          * test balls show to be weak still don't fire balls slower than the robot was tested at, which may not clear
          * the net.
          */
         const val MIN_SPEED = 4.0
 
-        /** The fastest, m/s: about 1300 on one wheel. */
+        /** The fastest, m/s: about 1240 on one wheel. */
         const val MAX_SPEED = 11.0
     }
 }

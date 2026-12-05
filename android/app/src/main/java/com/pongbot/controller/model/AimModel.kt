@@ -36,7 +36,7 @@ data class TestBall(
  * 90° is level. The gun rests below level when the robot is switched on (home), and [levelSteps] from there it's level.
  */
 data class TiltGeometry(
-    /** Tilt steps from home, at 1/8 step, that make the gun level: t400 on pongbot. */
+    /** Tilt steps from home, at 1/8 step, that make the gun level: t406 on pongbot, 30° up from its rest. */
     val levelSteps: Int = DEFAULT_LEVEL_STEPS,
     /** The gun's angle at home, if measured. Null: worked out from the firmware's tilt gear ratio. */
     val restAngle: Double? = null,
@@ -45,7 +45,7 @@ data class TiltGeometry(
     val stepsPerDegree8: Double
         get() = restAngle?.let { levelSteps / (LEVEL_ANGLE - it) } ?: Geometry.tiltStepsPerDegree(8)
 
-    /** The gun's angle at home: measured, or from the gear ratio (53° on pongbot: t400 turns it 37° to level). */
+    /** The gun's angle at home: measured, or from the gear ratio (60° on pongbot: t406 turns it 30° to level). */
     val restAngleShown: Double get() = restAngle ?: (LEVEL_ANGLE - levelSteps / Geometry.tiltStepsPerDegree(8))
 
     fun stepsPerDegree(stepMode: Int): Double = stepsPerDegree8 * stepMode / 8.0
@@ -55,7 +55,7 @@ data class TiltGeometry(
 
     companion object {
         const val LEVEL_ANGLE = 90.0
-        const val DEFAULT_LEVEL_STEPS = 400
+        const val DEFAULT_LEVEL_STEPS = 406
         const val MAX_REST_ANGLE = 85.0
     }
 }
@@ -230,15 +230,16 @@ data class WheelSpeed(val fast: Double, val slow: Double) {
  *  - It starts at the shots measured from video, as metres from the robot's end line: Topspin (B750 b0) at t500
  *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m.
  *  - Any other wheels get a ball speed from their wheel speeds ([wheelSpeed]): fitted to the tested shots, the faster
- *    wheel gives about 0.0083 m/s per unit and the slower one about 0.0037 (B1000 b0 about 8.3 m/s, B600 b600 about
- *    7.3). They start from the tilt that sends that ball mid-table. Wheels too slow for that start from their preset's
+ *    wheel gives about 0.0089 m/s per unit and the slower one about 0.0038 (B1000 b0 about 8.9 m/s, B600 b600 about
+ *    7.6). They start from the tilt that sends that ball mid-table. Wheels too slow for that start from their preset's
  *    tilt (taken to land long), or between the two tested shots nearest in spin.
- *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t400
- *    is level, so t500 is about 9° up and t450 about 5° up), it finds the ball speed that lands the tested shot there
- *    (about 6.2 m/s for the topspin, 6.9 for the backspin, 5.1 for the short backspin), then how far that ball flies
- *    at every other angle: about 5 cm further per degree of tilt (10.8 steps) for the topspin and the short backspin,
- *    8 cm for the backspin. The net stops balls aimed shorter than about 1.72 m from the robot's end line with the
- *    topspin, 1.81 m with the backspin and 1.71 m with the short backspin. Shorter balls need slower wheels.
+ *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t406
+ *    is level, 30° up from the gun's rest, so t500 is 6.9° up and t450 3.2° up), it finds the ball speed that lands
+ *    the tested shot there (about 6.7 m/s for the topspin, 7.2 for the backspin, 5.4 for the short backspin), then
+ *    how far that ball flies at every other angle: about 5 to 6 cm further per degree of tilt (13.5 steps) for the
+ *    topspin and the short backspin, 8 cm for the backspin. The net stops balls aimed shorter than about 1.75 m from
+ *    the robot's end line with the topspin, 1.84 m with the backspin and 1.74 m with the short backspin. Shorter balls
+ *    need slower wheels.
  *  - If the flight model can't make a shot land at its tested spot, a straight line with a typical slope stands in.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
  *    Test balls also correct pan, for all wheels together. Before any, pan is the plain angle from the gear ratio,
@@ -620,7 +621,7 @@ class AimModel(private val calibration: Calibration) {
 
     companion object {
         val TESTED = listOf(
-            // Measured from video: B750 b0 at t500 (9° up), pan toward the robot's side, bounced 2.03 m from the robot's
+            // Measured from video: B750 b0 at t500 (6.9° up), pan toward the robot's side, bounced 2.03 m from the robot's
             // end line, 66 cm past the net, 29 cm in from the side line, about 10 frames (0.33 s) after leaving the gun
             TestedShot(750, 0, 500, TablePoint(2.03, 0.47)),
             // Measured from video: B500 b600 at t450 (p400), seven balls bounced 2.0 to 2.3 m from the robot's end line:
