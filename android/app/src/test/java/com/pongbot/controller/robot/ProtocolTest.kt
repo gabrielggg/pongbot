@@ -136,6 +136,11 @@ class ReplyParserTest {
         assertEquals(RobotEvent.FeedStopped, parser.parse("Slider stopped."))
         assertEquals(RobotEvent.PanMoved(-353), parser.parse("Manual pan movement: -353 steps"))
         assertEquals(RobotEvent.DriversEnabled(false), parser.parse("Motors disabled."))
+        assertEquals(RobotEvent.HomeSet, parser.parse("Home set: pan and tilt count from here."))
+        assertEquals(
+            RobotEvent.NotCalibrated("Not calibrated: put the robot at home and send h."),
+            parser.parse("Not calibrated: put the robot at home and send h."),
+        )
         assertEquals(RobotEvent.StepModeSet(16), parser.parse("Set to 16 step mode."))
         assertEquals(RobotEvent.MaxSpeedSet(Axis.PAN, 90.0), parser.parse("Max pan speed: 90.0 º/s."))
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), parser.parse("Max slider speed: 150.0 mm/s."))
@@ -146,6 +151,17 @@ class ReplyParserTest {
         assertEquals(RobotEvent.Restarted(defaultsRestored = true), parser.parse("EEPROM set to the firmware defaults."))
         assertNull(parser.parse("Pan inversion was something else"))
         assertNull(parser.parse(""))
+    }
+
+    @Test
+    fun statusReportSaysWhetherTheRobotIsCalibrated() {
+        for ((line, calibrated) in listOf("Calibrated: 0" to false, "Calibrated: 1" to true)) {
+            val parser = ReplyParser()
+            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.7.0", "-------").mapNotNull { parser.parse(it) }
+            val status = (events.single() as RobotEvent.StatusReport).status
+            assertEquals(calibrated, status.calibrated)
+            assertEquals(false, status.driversEnabled)
+        }
     }
 
     @Test
@@ -187,6 +203,8 @@ class ReplyParserTest {
         val status = (events.single() as RobotEvent.StatusReport).status
         assertEquals("3.5.0", status.firmwareVersion)
         assertEquals(true, status.driversEnabled)
+        // Firmware before 3.7.0 doesn't say whether it's calibrated
+        assertNull(status.calibrated)
         assertEquals(8, status.stepMode)
         assertEquals(10.625, status.panAngle!!, 1e-9)
         assertEquals(-36.914, status.tiltAngle!!, 1e-9)

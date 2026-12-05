@@ -89,6 +89,7 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
             onJog = actions::jogPan,
             onJogSize = actions::setPanJog,
             onHome = actions::panToHome,
+            enabled = !state.needsCalibration,
         )
         AxisCard(
             title = "Tilt",
@@ -107,14 +108,19 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
             onJog = actions::jogTilt,
             onJogSize = actions::setTiltJog,
             onHome = actions::tiltToHome,
+            enabled = !state.needsCalibration,
         )
         SectionCard(
             title = "Home",
-            subtitle = "Pan and tilt count from home. At power-on, home is wherever they are.",
+            subtitle = if (state.robot.homeSet) {
+                "Calibrated: pan and tilt count from home"
+            } else {
+                "Not calibrated: nothing moves until the robot is put at home and calibrated"
+            },
             icon = PongIcons.Home,
         ) {
-            OutlinedButton(onClick = { confirmHome = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Make this position home")
+            OutlinedButton(onClick = { confirmHome = true }, enabled = state.connected, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.robot.homeSet) "Calibrate again" else "Calibrate")
             }
         }
         FeedHereCard(state, actions)
@@ -122,13 +128,18 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
     if (confirmHome) {
         AlertDialog(
             onDismissRequest = { confirmHome = false },
-            title = { Text("Make this home?") },
-            text = { Text("Pan and tilt will count from where they are now. The drill's left, center and right are measured from home.") },
+            title = { Text("Is the robot at home?") },
+            text = {
+                Text(
+                    "Put it there by hand first: the gun resting on its stop, pointing straight down the middle of the table. " +
+                        "Pan and tilt then count from there, and anything running stops.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    actions.setHome()
+                    actions.calibrate()
                     confirmHome = false
-                }) { Text("Make home") }
+                }) { Text("Calibrate") }
             },
             dismissButton = { TextButton(onClick = { confirmHome = false }) { Text("Cancel") } },
         )
@@ -153,15 +164,16 @@ private fun AxisCard(
     onJog: (Int) -> Unit,
     onJogSize: (Int) -> Unit,
     onHome: () -> Unit,
+    enabled: Boolean,
 ) {
     SectionCard(title = title, subtitle = subtitle, icon = icon) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            JogButton(decreaseIcon, decreaseLabel, size = 64) { onJog(-1) }
+            JogButton(decreaseIcon, decreaseLabel, size = 64, enabled = enabled) { onJog(-1) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(headline, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted, textAlign = TextAlign.Center)
             }
-            JogButton(increaseIcon, increaseLabel, size = 64) { onJog(1) }
+            JogButton(increaseIcon, increaseLabel, size = 64, enabled = enabled) { onJog(1) }
         }
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -169,7 +181,7 @@ private fun AxisCard(
                 FilterChip(selected = jog == choice, onClick = { onJogSize(choice) }, label = { Text("$choice") }, colors = pongChipColors())
             }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onHome, enabled = steps != 0L) { Text("To home") }
+            TextButton(onClick = onHome, enabled = enabled && steps != 0L) { Text("To home") }
         }
         Text(stepNote, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
     }
@@ -224,7 +236,7 @@ private fun FeedHereCard(state: UiState, actions: PongbotActions) {
                     color = Pong.TextMuted,
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = actions::startFeeding, enabled = state.connected, colors = ButtonDefaults.buttonColors(containerColor = Pong.Orange)) {
+                Button(onClick = actions::startFeeding, enabled = state.canMove, colors = ButtonDefaults.buttonColors(containerColor = Pong.Orange)) {
                     Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Feed")

@@ -91,6 +91,11 @@ data class RobotState(
     val outOfBalls: Boolean = false,
     /** The shot list the robot holds, as it acknowledged each 'a'. */
     val shots: List<ShotCommand> = emptyList(),
+    /**
+     * Calibrated: the robot was put at home by hand and told so ('h'). Until then the app doesn't move it, and firmware
+     * 3.7.0 refuses to. Off again whenever the motors are off, as it can then be moved by hand.
+     */
+    val homeSet: Boolean = false,
 ) {
     val stepMode: Int get() = status.stepMode ?: Geometry.DEFAULT_STEP_MODE
     val turretSpeed: Double get() = status.turretSpeed ?: Geometry.DEFAULT_TURRET_SPEED
@@ -161,6 +166,12 @@ data class UiState(
     val bluetooth: BluetoothInfo = BluetoothInfo(),
 ) {
     val connected: Boolean get() = link.status == LinkStatus.CONNECTED
+
+    /** Connected and calibrated: the robot may move. */
+    val canMove: Boolean get() = connected && robot.homeSet
+
+    /** Connected, but not calibrated yet: nothing moves until the robot is put at home and Calibrate is pressed. */
+    val needsCalibration: Boolean get() = connected && !robot.homeSet
 
     /** The drill on screen differs from the program the robot is running. */
     val drillChangedWhileRunning: Boolean
@@ -284,7 +295,13 @@ object RobotReducer {
             panSteps = state.panSteps + event.steps,
             run = if (state.run.mode == FeedingMode.PROGRAM) RunState() else state.run,
         )
-        is RobotEvent.DriversEnabled -> state.copy(status = state.status.copy(driversEnabled = event.enabled))
+        is RobotEvent.DriversEnabled -> state.copy(
+            status = state.status.copy(driversEnabled = event.enabled),
+            // With the motors off the robot can be turned by hand: it needs calibrating again
+            homeSet = state.homeSet && event.enabled,
+        )
+        RobotEvent.HomeSet -> state.copy(homeSet = true, panSteps = 0, tiltSteps = 0, status = state.status.copy(calibrated = true))
+        is RobotEvent.NotCalibrated -> state.copy(homeSet = false, status = state.status.copy(calibrated = false))
         is RobotEvent.StepModeSet -> {
             val ratio = event.mode.toDouble() / state.stepMode
             state.copy(
@@ -340,6 +357,8 @@ object RobotReducer {
                 ?: state.tiltSteps,
             topWheel = report.topWheel ?: state.topWheel,
             bottomWheel = report.bottomWheel ?: state.bottomWheel,
+            // Firmware 3.7.0 says whether it's calibrated; with older firmware only the app's own 'h' counts
+            homeSet = report.calibrated ?: state.homeSet,
         )
     }
 }

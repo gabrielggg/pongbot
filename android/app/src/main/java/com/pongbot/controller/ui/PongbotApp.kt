@@ -166,20 +166,23 @@ fun PongbotScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Pongbot", style = MaterialTheme.typography.titleLarge)
-                        val subtitle = if (tab == Tab.DRILL) state.drillMode.subtitle else tab.subtitle
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
-                    }
-                },
-                actions = {
-                    ConnectionChip(state.link, onClick = openSheet)
-                    Spacer(Modifier.width(12.dp))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Pong.Background),
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Pongbot", style = MaterialTheme.typography.titleLarge)
+                            val subtitle = if (tab == Tab.DRILL) state.drillMode.subtitle else tab.subtitle
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
+                        }
+                    },
+                    actions = {
+                        ConnectionChip(state.link, onClick = openSheet)
+                        Spacer(Modifier.width(12.dp))
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Pong.Background),
+                )
+                if (state.needsCalibration) CalibrationBanner(state, actions)
+            }
         },
         bottomBar = {
             NavigationBar(containerColor = Pong.Card) {
@@ -242,6 +245,36 @@ fun PongbotScreen(
             },
             confirmButton = { TextButton(onClick = actions::dismissOutOfBalls) { Text("OK") } },
         )
+    }
+}
+
+/** Until the robot is calibrated at home nothing moves: says how, next to the button that does it. On every tab. */
+@Composable
+private fun CalibrationBanner(state: UiState, actions: PongbotActions) {
+    Surface(
+        color = Pong.CardHigh,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Pong.Orange.copy(alpha = 0.6f)),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(PongIcons.Home, contentDescription = null, tint = Pong.Orange)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Calibrate to start", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Put the robot at home by hand: the gun resting on its stop, pointing straight down the middle of the " +
+                        "table. Nothing moves until you press Calibrate." +
+                        if (state.robot.status.driversEnabled == true) " To turn it by hand, switch the motors off in the Robot tab first." else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Pong.TextMuted,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Button(onClick = actions::calibrate, colors = ButtonDefaults.buttonColors(containerColor = Pong.Orange)) {
+                Text("Calibrate")
+            }
+        }
     }
 }
 

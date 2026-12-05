@@ -11,6 +11,7 @@ import com.pongbot.controller.model.ShotStyle
 import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.TablePoint
+import com.pongbot.controller.robot.Wheel
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +40,52 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.6.4", state.robot.status.firmwareVersion)
+        assertEquals("3.7.0", state.robot.status.firmwareVersion)
+        // Like the robot at power-on: nothing moves until it's calibrated at home
+        assertEquals(false, state.robot.status.calibrated)
+        assertTrue(state.needsCalibration)
+        vm.calibrate()
+        idle(500)
+        assertTrue(state.canMove)
+    }
+
+    @Test
+    fun nothingMovesUntilTheRobotIsCalibratedAtHome() {
+        vm.selectTarget(null)
+        // Motors off: the robot can be turned by hand, so it forgets home
+        vm.setDriversEnabled(false)
+        idle(500)
+        assertTrue(state.needsCalibration)
+        assertEquals(false, state.robot.status.driversEnabled)
+        val before = sent().size
+        vm.jogPan(1)
+        vm.jogTilt(1)
+        vm.tiltToLevel()
+        vm.setWheel(Wheel.TOP, 800, finished = true)
+        vm.applyShot(state.shotPresets.first())
+        vm.startTargets()
+        vm.startDrill()
+        vm.startFeeding()
+        vm.testTarget(state.targets.targets.first().id)
+        idle(2000)
+        assertEquals("nothing sent: ${sent().drop(before)}", before, sent().size)
+        assertNull(state.test)
+        assertEquals(0, state.robot.topWheel)
+        // Stopping always works
+        vm.stopWheels()
+        idle(200)
+        assertEquals(listOf("B0", "b0"), sent().drop(before))
+        // Calibrate: home is here, the motors come back on, and the robot moves again
+        vm.calibrate()
+        idle(500)
+        assertTrue(state.canMove)
+        assertEquals(true, state.robot.status.driversEnabled)
+        assertEquals(true, state.robot.status.calibrated)
+        assertEquals(0L, state.robot.panSteps)
+        vm.jogPan(1)
+        idle(200)
+        assertEquals("p${state.panJog}", sent().last())
+        assertTrue(state.log.any { it.text == "Manual pan movement: ${state.panJog} steps" })
     }
 
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))

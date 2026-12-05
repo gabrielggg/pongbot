@@ -311,7 +311,7 @@ private fun TargetEditorCard(state: UiState, target: Target, actions: PongbotAct
             }
         }
         Spacer(Modifier.height(12.dp))
-        FilledTonalButton(onClick = { actions.testTarget(target.id) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton(onClick = { actions.testTarget(target.id) }, enabled = !busy && !state.needsCalibration, modifier = Modifier.fillMaxWidth()) {
             Icon(PongIcons.Target, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("Fire a test ball here")
@@ -441,8 +441,8 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
         Text(
             "The robot starts from the shots measured in your videos, in metres from the robot's end line: Topspin (B750 b0) " +
                 "at t500 bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m. " +
-                "All three went out at p400 and came down about 3° further right than that points, so left and right start " +
-                "with that correction. A flight model of the gun works out the rest. " +
+                "Left and right start from home, which points straight down the middle of the table. A flight model of the gun " +
+                "works out the rest. " +
                 "Pick a target, fire a test ball and tap where it landed: each mark corrects the height for that spin, and left " +
                 "and right for all spins.",
             style = MaterialTheme.typography.bodySmall,
@@ -455,7 +455,7 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
                 "Left / right",
                 formatDegrees(pan.offsetDeg),
                 when {
-                    pan.tests == 0 -> "from your videos"
+                    pan.tests == 0 -> "home points down the middle"
                     abs(pan.scale - 1) < 0.03 -> "added to every aim"
                     else -> String.format(Locale.US, "added, and turns ×%.2f", pan.scale)
                 },

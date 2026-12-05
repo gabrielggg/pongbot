@@ -76,6 +76,9 @@ class ScreenshotTest {
     fun notConnected() = shoot("not-connected", UiState(), Tab.DRILL)
 
     @Test
+    fun calibrate() = shoot("calibrate", SampleStates.notCalibrated, Tab.DRILL)
+
+    @Test
     fun connectSheet() {
         captureRoboImage("screenshots/connect-sheet.png") {
             Still {
@@ -122,8 +125,9 @@ object SampleStates {
         link = LinkState(LinkStatus.CONNECTED, "JDY-31"),
         robot = RobotState(
             status = RobotStatus(
-                firmwareVersion = "3.6.0",
+                firmwareVersion = "3.7.0",
                 driversEnabled = true,
+                calibrated = true,
                 stepMode = 8,
                 panMaxSpeed = 2000.0,
                 tiltMaxSpeed = 2000.0,
@@ -137,6 +141,7 @@ object SampleStates {
             topWheel = 750,
             bottomWheel = 0,
             tiltSteps = 500,
+            homeSet = true,
         ),
         drillMode = DrillMode.ZONES,
         drill = program,
@@ -192,6 +197,16 @@ object SampleStates {
         targets = shortLong.restyled(AimModel(learned)),
         selectedTarget = shortLong.targets[1].id,
         calibration = learned,
+    )
+
+    /** Just connected after power-on: motors off, not calibrated, so nothing may move yet. */
+    val notCalibrated = targets.copy(
+        robot = targets.robot.copy(
+            status = targets.robot.status.copy(driversEnabled = false, calibrated = false),
+            homeSet = false,
+            topWheel = 0,
+            tiltSteps = 0,
+        ),
     )
 
     val targetsRunning = targets.copy(

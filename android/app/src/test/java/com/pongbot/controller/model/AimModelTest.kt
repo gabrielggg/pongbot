@@ -78,8 +78,14 @@ class AimModelTest {
         assertTrue(back.warnings.isEmpty() && short.warnings.isEmpty())
         assertEquals(0, top.depthTests)
         assertTrue(top.warnings.isEmpty())
-        // The videos' balls all went out at p400; aiming at their bounces comes out within about a degree of it
-        for (aim in listOf(top, back, short)) assertTrue("pan ${aim.panSteps}", abs(aim.panSteps - 400) <= 45)
+        // Pan follows the straight line from the gun to each spot, from a home pointing down the middle. The videos' balls
+        // went out at p400 but came down 13 to 15° right, so their spots come out at about p485 to p560 until test balls
+        // show whether pan turns further than its gear ratio says
+        for ((aim, spot) in listOf(top to videoSpot, back to backSpot, short to shortBackSpot)) {
+            val direction = Math.toDegrees(atan2(spot.lateral, spot.depth - 0.25))
+            assertEquals("pan at $spot", direction * Geometry.panStepsPerDegree(8), aim.panSteps.toDouble(), 1.0)
+            assertTrue("pan ${aim.panSteps}", aim.panSteps in 480..560)
+        }
     }
 
     @Test
@@ -124,19 +130,24 @@ class AimModelTest {
         val calibration = Calibration()
         val target = TablePoint(Table.LONG, -Table.SIDE)
         val aim = AimModel(calibration).aim(target, topspin, 8)
-        // The tested shots came down about 3° right of where p400 points: pan starts with that correction
-        assertEquals(-3.0, AimModel.TESTED_PAN_OFFSET, 0.1)
+        // Home points straight down the middle of the table: before any test ball, no correction
+        val pan = AimModel(calibration).panFit()
+        assertEquals(0.0, pan.offsetDeg, 1e-9)
+        assertEquals(1.0, pan.scale, 1e-9)
         // From the gun, 25 cm over the table on the center line
         val direction = Math.toDegrees(atan2(-0.5, Table.LONG - 0.25))
-        assertEquals(direction + AimModel.TESTED_PAN_OFFSET, aim.panDeg, 0.05)
+        assertEquals(direction, aim.panDeg, 0.05)
+        assertEquals(direction * Geometry.panStepsPerDegree(8), aim.panSteps.toDouble(), 1.0)
+        // The center line is straight ahead
+        assertEquals(0, AimModel(calibration).aim(TablePoint(Table.MID, 0.0), topspin, 8).panSteps)
         // A robot in a corner turns from home, which points at the far end's middle
         val corner = calibration.copy(gunLateral = 0.38)
         val fromCorner = Math.toDegrees(atan2(-0.5 - 0.38, Table.LONG - 0.25))
         val home = Math.toDegrees(atan2(-0.38, Table.LENGTH - 0.25))
-        assertEquals(fromCorner - home + AimModel.TESTED_PAN_OFFSET, AimModel(corner).aim(target, topspin, 8).panDeg, 0.05)
+        assertEquals(fromCorner - home, AimModel(corner).aim(target, topspin, 8).panDeg, 0.05)
         // Home straight down the table instead: the whole direction
         val straight = AimModel(corner.copy(homeAtCenter = false)).aim(target, topspin, 8)
-        assertEquals(fromCorner + AimModel.TESTED_PAN_OFFSET, straight.panDeg, 0.05)
+        assertEquals(fromCorner, straight.panDeg, 0.05)
     }
 
     @Test

@@ -241,8 +241,8 @@ data class WheelSpeed(val fast: Double, val slow: Double) {
  *    topspin, 1.81 m with the backspin and 1.71 m with the short backspin. Shorter balls need slower wheels.
  *  - If the flight model can't make a shot land at its tested spot, a straight line with a typical slope stands in.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
- *    Test balls also correct pan, for all wheels together. Before any, pan carries the correction the tested shots
- *    ask for: they all came down about 3° right of where p400 points ([TESTED_PAN_OFFSET]).
+ *    Test balls also correct pan, for all wheels together. Before any, pan is the plain angle from the gear ratio,
+ *    from a home pointing straight down the middle of the table: the gun is centered on the table.
  */
 class AimModel(private val calibration: Calibration) {
     private val panFit: PanFit by lazy { fitPan() }
@@ -575,7 +575,7 @@ class AimModel(private val calibration: Calibration) {
         var s01 = 0.0
         var s11 = priorO
         var r0 = priorS * 1.0
-        var r1 = priorO * TESTED_PAN_OFFSET
+        var r1 = 0.0 // Home points straight down the middle of the table: no correction before test balls
         for ((direction, pan) in pairs) {
             s00 += w * direction * direction
             s01 += w * direction
@@ -630,20 +630,6 @@ class AimModel(private val calibration: Calibration) {
             // 1.96 m, 59 cm past the net
             TestedShot(0, 600, 500, TablePoint(1.96, 0.39)),
         )
-
-        /** Where the gun stood for the tested shots: 25 cm over the table on the center line. */
-        private val TESTED_GUN = Calibration(behindEndLine = -0.25, gunLateral = 0.0, homeAtCenter = true)
-
-        /**
-         * The pan correction the tested shots ask for before any test ball, in degrees. All three went out at p400
-         * (10.6°) from the gun on the center line and came down 13 to 15° to the right, as if pan's home pointed about
-         * 3° right of straight down the table. Test balls take over from here.
-         */
-        val TESTED_PAN_OFFSET: Double by lazy {
-            TESTED.map { shot ->
-                shot.panSteps / Geometry.panStepsPerDegree(8) - (TESTED_GUN.directionTo(shot.landing) - TESTED_GUN.homeDirection)
-            }.average()
-        }
 
         /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */
         const val SHORT_DEPTH = 2.0

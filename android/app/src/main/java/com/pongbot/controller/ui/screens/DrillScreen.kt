@@ -451,6 +451,9 @@ private fun RunBar(state: UiState, actions: PongbotActions, onConnect: () -> Uni
             }
             when (phase) {
                 RunPhase.NOT_CONNECTED -> Button(onClick = onConnect) { Text("Connect") }
+                RunPhase.NOT_CALIBRATED -> Button(onClick = actions::calibrate, colors = ButtonDefaults.buttonColors(containerColor = Pong.Orange)) {
+                    Text("Calibrate")
+                }
                 RunPhase.READY -> Button(
                     onClick = if (targets) actions::startTargets else actions::startDrill,
                     enabled = if (targets) state.targets.targets.isNotEmpty() else state.drill.total > 0,
@@ -484,10 +487,11 @@ private fun StopButton(onClick: () -> Unit) {
     }
 }
 
-private enum class RunPhase { NOT_CONNECTED, READY, SENDING, TESTING, MARKING, SPINNING_UP, PROGRAM, SHOTS, FEEDING }
+private enum class RunPhase { NOT_CONNECTED, NOT_CALIBRATED, READY, SENDING, TESTING, MARKING, SPINNING_UP, PROGRAM, SHOTS, FEEDING }
 
 private fun runPhase(state: UiState): RunPhase = when {
     !state.connected -> RunPhase.NOT_CONNECTED
+    state.needsCalibration -> RunPhase.NOT_CALIBRATED
     state.test?.phase == TestPhase.MARKING -> RunPhase.MARKING
     state.test != null -> RunPhase.TESTING
     state.upload != null -> RunPhase.SENDING
@@ -502,13 +506,14 @@ private fun runDot(phase: RunPhase): Color? = when (phase) {
     RunPhase.SENDING, RunPhase.TESTING, RunPhase.SPINNING_UP -> Pong.Amber
     RunPhase.MARKING -> Pong.Amber
     RunPhase.PROGRAM, RunPhase.SHOTS, RunPhase.FEEDING -> Pong.Green
-    RunPhase.NOT_CONNECTED, RunPhase.READY -> null
+    RunPhase.NOT_CONNECTED, RunPhase.NOT_CALIBRATED, RunPhase.READY -> null
 }
 
 private fun runText(state: UiState, phase: RunPhase): Pair<String, String> {
     val run = state.robot.run
     return when (phase) {
         RunPhase.NOT_CONNECTED -> "Not connected" to "Connect to the robot, or try the demo"
+        RunPhase.NOT_CALIBRATED -> "Not calibrated" to "Put the robot at home first"
         RunPhase.READY -> if (state.drillMode == DrillMode.TARGETS) {
             val program = state.targets
             if (program.targets.isEmpty()) {
