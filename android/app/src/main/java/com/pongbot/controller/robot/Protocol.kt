@@ -158,6 +158,8 @@ object Commands {
 data class RobotStatus(
     val firmwareVersion: String? = null,
     val driversEnabled: Boolean? = null,
+    /** The robot was told it's at home ('h'), so it may move. Reported since firmware 3.7.0, which won't move until then. */
+    val calibrated: Boolean? = null,
     val stepMode: Int? = null,
     val panAngle: Double? = null,
     val tiltAngle: Double? = null,
@@ -196,6 +198,7 @@ data class RobotStatus(
     fun mergedOver(previous: RobotStatus): RobotStatus = RobotStatus(
         firmwareVersion = firmwareVersion ?: previous.firmwareVersion,
         driversEnabled = driversEnabled ?: previous.driversEnabled,
+        calibrated = calibrated ?: previous.calibrated,
         stepMode = stepMode ?: previous.stepMode,
         panAngle = panAngle ?: previous.panAngle,
         tiltAngle = tiltAngle ?: previous.tiltAngle,
@@ -240,6 +243,12 @@ sealed interface RobotEvent {
     data object FeedStopped : RobotEvent
     data class PanMoved(val steps: Long) : RobotEvent
     data class DriversEnabled(val enabled: Boolean) : RobotEvent
+
+    /** 'h': the robot is at home, and pan and tilt count from there. */
+    data object HomeSet : RobotEvent
+
+    /** The robot refused to move, or said at power-on or with its motors off, that it needs calibrating first ('h'). */
+    data class NotCalibrated(val message: String) : RobotEvent
     data class StepModeSet(val mode: Int) : RobotEvent
     data class MaxSpeedSet(val axis: Axis, val value: Double) : RobotEvent
     data class InversionSet(val axis: Axis, val inverted: Boolean) : RobotEvent
@@ -351,10 +360,15 @@ class ReplyParser {
             "Slider stopped." -> RobotEvent.FeedStopped
             "Motors enabled." -> RobotEvent.DriversEnabled(true)
             "Motors disabled." -> RobotEvent.DriversEnabled(false)
+            "Home set: pan and tilt count from here." -> RobotEvent.HomeSet
             "Saved to EEPROM." -> RobotEvent.Saved
             "EEPROM values set." -> RobotEvent.Restarted(defaultsRestored = false)
             "EEPROM set to the firmware defaults." -> RobotEvent.Restarted(defaultsRestored = true)
-            else -> if (line.startsWith("Invalid ")) RobotEvent.Rejected(line) else null
+            else -> when {
+                line.startsWith("Invalid ") -> RobotEvent.Rejected(line)
+                line.startsWith("Not calibrated") -> RobotEvent.NotCalibrated(line)
+                else -> null
+            }
         }
     }
 
@@ -363,6 +377,7 @@ class ReplyParser {
         return RobotStatus(
             firmwareVersion = report["Version"]?.trim(),
             driversEnabled = report["Enable state"]?.trim()?.let { it == "1" },
+            calibrated = report["Calibrated"]?.trim()?.let { it == "1" },
             stepMode = report["Pan/tilt step mode"]?.trim()?.toIntOrNull(),
             panAngle = number(report["Pan angle"]),
             tiltAngle = number(report["Tilt angle"]),

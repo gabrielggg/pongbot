@@ -134,6 +134,27 @@ class RobotReducerTest {
     }
 
     @Test
+    fun calibratingSetsHomeAndMotorsOffForgetIt() {
+        val moved = RobotState(panSteps = 400, tiltSteps = 100)
+        assertFalse(moved.homeSet)
+        val calibrated = moved.after(RobotEvent.DriversEnabled(true), RobotEvent.HomeSet)
+        assertTrue(calibrated.homeSet)
+        assertEquals(0L, calibrated.panSteps)
+        assertEquals(0L, calibrated.tiltSteps)
+        assertEquals(true, calibrated.status.calibrated)
+        // Motors off: it can be turned by hand
+        assertFalse(calibrated.after(RobotEvent.DriversEnabled(false)).homeSet)
+        // A refusal, or the robot saying so at power-on
+        assertFalse(calibrated.after(RobotEvent.NotCalibrated("Not calibrated: put the robot at home and send h.")).homeSet)
+        // Firmware 3.7.0 reports it; older firmware doesn't, and then the app's own 'h' counts
+        assertFalse(calibrated.after(RobotEvent.StatusReport(RobotStatus(calibrated = false))).homeSet)
+        assertTrue(RobotState().after(RobotEvent.StatusReport(RobotStatus(calibrated = true))).homeSet)
+        assertTrue(calibrated.after(RobotEvent.StatusReport(RobotStatus(firmwareVersion = "3.6.4"))).homeSet)
+        // A restart forgets it
+        assertFalse(calibrated.after(RobotEvent.Restarted(defaultsRestored = false)).homeSet)
+    }
+
+    @Test
     fun stepModeChangeKeepsTheAngle() {
         val state = RobotState(panSteps = 400, tiltSteps = 100).after(RobotEvent.StepModeSet(16))
         assertEquals(800L, state.panSteps)

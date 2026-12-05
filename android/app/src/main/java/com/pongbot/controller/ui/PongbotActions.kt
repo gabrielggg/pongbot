@@ -89,7 +89,8 @@ interface PongbotActions {
 
     /** Tilt to where the gun is level (t500 on pongbot). */
     fun tiltToLevel() {}
-    fun setHome() {}
+    /** The robot has been put at home by hand: pan and tilt count from here, and from now on it may move. */
+    fun calibrate() {}
     fun setFeedPause(ms: Int) {}
     fun startFeeding() {}
     fun stopFeeding() {}
