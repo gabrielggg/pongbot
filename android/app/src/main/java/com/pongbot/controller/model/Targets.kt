@@ -17,8 +17,14 @@ object Table {
     const val NET = 1.37
     const val HALF_WIDTH = WIDTH / 2
 
-    /** Targets stay a little inside the player's half. */
-    const val MIN_TARGET_DEPTH = NET + 0.08
+    /**
+     * The band past the net where no target can go, in metres. The robot's slowest training ball comes down 22 to 26 cm
+     * past the net at the shortest, and a ball shorter than this would be unrealistic anyway. The table shows the band.
+     */
+    const val NO_TARGET_ZONE = 0.30
+
+    /** Targets stay out of that band, and a little inside the rest of the player's half. */
+    const val MIN_TARGET_DEPTH = NET + NO_TARGET_ZONE
     const val MAX_TARGET_DEPTH = LENGTH - 0.03
     const val MAX_TARGET_LATERAL = HALF_WIDTH - 0.03
 

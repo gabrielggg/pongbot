@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-2.1-debug.apk`](apk/pongbot-2.1-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-2.1-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-2.2-debug.apk`](apk/pongbot-2.2-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/calibration-179649473610999/android/apk/pongbot-2.2-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -52,9 +52,10 @@ At the top, pick **Targets** (any spot, any spin) or **Zones** (left, center and
 
 #### Targets
 
-A program of up to 16 targets anywhere on the player's half. Each target has its own ball and number of balls. The robot fires them in order, round after round, until the turret is empty.
+A program of up to 16 targets anywhere on the player's half, except the 30 cm past the net. Each target has its own ball and number of balls. The robot fires them in order, round after round, until the turret is empty.
 
 - **Where the balls go:** tap the table to add a target, tap a target to pick it, and drag it to move it. With **Grid** on, targets snap to nine spots: short, mid and long, by left, center and right. Turn it off to put a target anywhere. The color is the spin: orange topspin, blue backspin, grey none.
+- **No targets by the net:** the first 30 cm past the net is shaded, with a red line at its edge. No target goes there: a tap in it adds nothing, a target dragged into it stops at the line, and a program saved with a target there brings it back on the line. The robot's slowest ball can't come down that short anyway (22 to 26 cm past the net at the very shortest), and it wouldn't be a realistic ball.
 - **The picked target:** its ball, **Topspin** or **Backspin** at a level (**Beginner**, **Intermediate**, **Advanced**; see [Training balls](#training-balls)), or **Manual**; the balls in a row (1 to 9); and its place in the order. It shows the wheels, pan and tilt the robot will use for that spot, and warns about spots it can't reach. New targets take the picked target's ball, or the last one chosen; the first is intermediate topspin.
 - **Order:** the targets in firing order. Each change of spin between two targets costs about a second while the wheels speed up.
 - **Rhythm:** seconds per ball, as for zones.
@@ -91,7 +92,7 @@ Training sessions are built from training balls, not wheel settings. For each ta
 
   Intermediate backspin 1.96 m out comes to `B0 b600`, the wheels of the tested short backspin that bounced there.
 
-- **Close to the net** a ball can only go so slow: its wheel at 500, about 4.2 m/s. A spot too short for the arc gets that slowest ball, launched just high enough to come down there (higher than their arc for intermediate and advanced balls, which would hit the net). Topspin reaches down to about 1.59 m from the robot's end line, 22 cm past the net, and backspin to about 1.63 m, 26 cm past it. Closer than that, the table shades the band for the picked target and the target gets a warning. If test balls show the wheels are weaker than thought, the slowest ball stays at 4 m/s, with its wheel above 500.
+- **Close to the net** a ball can only go so slow: its wheel at 500, about 4.2 m/s. A spot too short for the arc gets that slowest ball, launched just high enough to come down there (higher than their arc for intermediate and advanced balls, which would hit the net). Topspin reaches down to about 1.59 m from the robot's end line, 22 cm past the net, and backspin to about 1.63 m, 26 cm past it, so every training ball reaches the edge of the band by the net, 1.67 m out, where targets stop. A shot picked by hand that can't come down that short gets a second, amber band down to where it can, and a warning. If test balls show the wheels are weaker than thought, the slowest ball stays at 4 m/s, with its wheel above 500.
 - **The fastest** training ball is 11 m/s (about 1300 on one wheel), well under the 2048 limit. Every one stays below `t700`, the highest tilt: the highest any of them needs is about `t593`, for an advanced topspin just past the net, lifted to clear it.
 - **Starting the wheels:** from standstill the robot starts a wheel asked for 650 or less at 800 for 0.2 s, then drops it to its speed (firmware 3.6.4). That fits in the second it already waits for the wheels before a shot's first ball, so a ball at 500 doesn't wait any longer.
 - **Test balls with any wheels teach all of them.** Each marked test ball tells the app how fast its wheels really sent the ball, and the wheel speeds are fitted to all of them together with the three tested shots. So one test ball changes the wheels of every training ball, at every length.

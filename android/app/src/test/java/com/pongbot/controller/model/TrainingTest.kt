@@ -93,7 +93,7 @@ class TrainingTest {
         // The aim model, given the style's wheels, comes back with the style's launch angle, also for the slowest balls
         // just past the net, which fly lower than their longest ball by 25° or more
         for (style in styles) {
-            for (point in listOf(TablePoint(1.66, 0.0), TablePoint(1.85, -0.3), TablePoint(2.3, 0.4), TablePoint(2.6, 0.0))) {
+            for (point in listOf(TablePoint(Table.MIN_TARGET_DEPTH, 0.0), TablePoint(1.85, -0.3), TablePoint(2.3, 0.4), TablePoint(2.6, 0.0))) {
                 val s = model.styleShot(style, point)!!
                 val aim = model.aim(point, s.choice, 8)
                 // Just past the net a slow ball goes only a few cm further per degree, so rounding the wheels to 5 moves
@@ -121,6 +121,23 @@ class TrainingTest {
             val tooShort = model.styleShot(s, TablePoint(1.50, 0.0))!!
             assertFalse(tooShort.reachable)
             assertTrue(AimWarning.TOO_SHORT in model.aim(TablePoint(1.50, 0.0), tooShort.choice, 8).warnings)
+        }
+    }
+
+    @Test
+    fun everyTrainingBallReachesTheEdgeOfTheBandByTheNet() {
+        // No target goes closer than 30 cm past the net
+        assertEquals(Table.NET + 0.30, Table.MIN_TARGET_DEPTH, 1e-9)
+        assertEquals(Table.MIN_TARGET_DEPTH, Table.clampTarget(TablePoint(1.40, 0.0)).depth, 1e-9)
+        // ... and every training ball comes down that short, so every spot a target can take is in reach of all of them
+        for (style in styles) {
+            assertTrue("$style", model.styleShortestDepth(style)!! < Table.MIN_TARGET_DEPTH)
+            for (lateral in listOf(-0.7, 0.0, 0.7)) {
+                val point = TablePoint(Table.MIN_TARGET_DEPTH, lateral)
+                val s = model.styleShot(style, point)!!
+                assertTrue("$style at $point", s.reachable)
+                assertTrue("$style at $point: ${model.aim(point, s.choice, 8).warnings}", model.aim(point, s.choice, 8).warnings.isEmpty())
+            }
         }
     }
 

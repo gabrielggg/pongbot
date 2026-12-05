@@ -184,7 +184,8 @@ class PresetStore(context: Context) {
             val spin = t.getJSONObject("spin")
             Target(
                 id = t.getLong("id"),
-                point = TablePoint(t.getDouble("depth"), t.getDouble("lateral")),
+                // Saved before the band by the net was off limits, a target there moves to its edge
+                point = Table.clampTarget(TablePoint(t.getDouble("depth"), t.getDouble("lateral"))),
                 spin = SpinChoice(
                     spin.getString("name"),
                     spin.getInt("top"),

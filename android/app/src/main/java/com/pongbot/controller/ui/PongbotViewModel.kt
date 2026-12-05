@@ -244,6 +244,10 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun addTarget(point: TablePoint) {
         val current = _state.value
+        if (point.depth < Table.MIN_TARGET_DEPTH) {
+            message("Too close to the net: targets start ${(Table.NO_TARGET_ZONE * 100).roundToInt()} cm past it")
+            return
+        }
         if (current.targets.targets.size >= TargetProgram.MAX_TARGETS) {
             message("A program can have up to ${TargetProgram.MAX_TARGETS} targets")
             return
