@@ -82,7 +82,7 @@ class TrainingTest {
     }
 
     @Test
-    fun theFarEndIsReachableUnderT800() {
+    fun everyTrainingBallStaysUnderT700() {
         for (style in styles) {
             for (lateral in listOf(-0.7, 0.0, 0.7)) {
                 val point = TablePoint(Table.MAX_TARGET_DEPTH, lateral)

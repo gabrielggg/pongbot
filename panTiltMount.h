@@ -56,7 +56,7 @@
 #define BALL_SEARCH_MAX_MM 120.0 //If the turret turns this far without a ball reaching the switch, feeding stops (turret empty or switch not working)
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
-#define TILT_MAX_EIGHTH_STEPS 800L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t800 is 74 degrees up from rest, 37 above level
+#define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 65 degrees up from rest, 28 above level
 #define TILT_ACCELERATION 188.0 //degrees/second^2 (about 2030 steps/s^2 at 1/8 step, the same as before the tilt was measured)
 #define SLIDER_ACCELERATION 600.0 //mm/second^2 at the turret rim
 
@@ -89,7 +89,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.6.2"
+#define VERSION_NUMBER "3.6.3"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

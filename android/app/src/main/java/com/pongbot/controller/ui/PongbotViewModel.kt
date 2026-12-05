@@ -756,7 +756,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     /**
      * The firmware doesn't answer 't', so the app keeps count of the tilt itself. Never below home, where the gun rests on
-     * a stop, nor above t800 (at 1/8 step): the firmware stops at both too.
+     * a stop, nor above t700 (at 1/8 step): the firmware stops at both too.
      */
     private fun moveTiltBy(steps: Long) {
         val robot = _state.value.robot

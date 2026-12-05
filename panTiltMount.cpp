@@ -267,7 +267,7 @@ static long tiltMaxSteps(){
 }
 
 //Tilt stays between home and tiltMaxSteps(). On pongbot home is where the gun rests on its stop at power-on, and pushing
-//past the stop would make the motor skip steps and lose its position; above t800 (at 1/8 step) the gun points too far
+//past the stop would make the motor skip steps and lose its position; above t700 (at 1/8 step) the gun points too far
 //up. The robot counts tilt the other way round from 't', so positions at or below 0 are at or above home.
 static void tiltMoveSteps(long steps){
     long target = stepper_tilt.targetPosition() - steps; //Positive values turn the tilt motor backwards

@@ -13,7 +13,7 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.6.2), including ball programs and shot programs with the firmware's timing, and runs out of
+ * firmware (version 3.6.3), including ball programs and shot programs with the firmware's timing, and runs out of
  * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts.
  */
 class DemoRobotLink(
@@ -433,7 +433,7 @@ class DemoRobotLink(
             "Ball switch: released",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.6.2",
+            "Version: 3.6.3",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",

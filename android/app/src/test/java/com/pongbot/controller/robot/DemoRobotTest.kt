@@ -130,7 +130,7 @@ class DemoRobotTest {
     }
 
     @Test
-    fun tiltStopsAtT800AndShotsCantGoAboveIt() = runTest {
+    fun tiltStopsAtT700AndShotsCantGoAboveIt() = runTest {
         val robot = DemoRobotLink(backgroundScope)
         val parser = ReplyParser()
         val lines = mutableListOf<String>()
@@ -138,11 +138,11 @@ class DemoRobotTest {
         robot.send("t900")
         robot.send("R")
         robot.send("n")
-        robot.send("a0,801,600,600,1")
+        robot.send("a0,701,600,600,1")
         runCurrent()
         val status = lines.mapNotNull { parser.parse(it) }.filterIsInstance<RobotEvent.StatusReport>().single().status
-        // t800 at 1/8 step is 74° up from home
-        assertEquals(-800 / Geometry.tiltStepsPerDegree(8), status.tiltAngle!!, 1e-3) // reported the robot's way round, like the firmware
+        // t700 at 1/8 step is 65° up from home
+        assertEquals(-700 / Geometry.tiltStepsPerDegree(8), status.tiltAngle!!, 1e-3) // reported the robot's way round, like the firmware
         assertEquals("Invalid shot.", lines.last())
         robot.close()
     }
@@ -166,7 +166,7 @@ class DemoRobotTest {
         assertEquals(RobotEvent.Rejected("Invalid ball program."), events[2])
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), events[3])
         val status = (events[4] as RobotEvent.StatusReport).status
-        assertEquals("3.6.2", status.firmwareVersion)
+        assertEquals("3.6.3", status.firmwareVersion)
         assertEquals(750, status.topWheel)
         assertEquals(-300, status.bottomWheel)
         assertEquals(150.0, status.turretSpeed!!, 1e-9)

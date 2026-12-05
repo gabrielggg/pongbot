@@ -71,10 +71,10 @@ object Commands {
     const val MAX_SHOT_POSITION = 3000
     const val MAX_SHOTS = 16
 
-    /** The firmware's TILT_MAX_EIGHTH_STEPS: the highest tilt, in steps from home at 1/8 step (firmware 3.6.2). */
-    const val MAX_TILT_EIGHTH_STEPS = 800
+    /** The firmware's TILT_MAX_EIGHTH_STEPS: the highest tilt, in steps from home at 1/8 step (firmware 3.6.3). */
+    const val MAX_TILT_EIGHTH_STEPS = 700
 
-    /** The highest tilt in steps from home at [stepMode]: t800 at 1/8 step. */
+    /** The highest tilt in steps from home at [stepMode]: t700 at 1/8 step. */
     fun maxTiltSteps(stepMode: Int): Int = MAX_TILT_EIGHTH_STEPS * stepMode / 8
 
     const val NEW_SHOT_PROGRAM = "n"
@@ -96,7 +96,7 @@ object Commands {
     fun addShot(shot: ShotCommand, stepMode: Int = Geometry.DEFAULT_STEP_MODE): String {
         val maxTilt = maxTiltSteps(stepMode)
         require(shot.pan in -MAX_SHOT_POSITION..MAX_SHOT_POSITION && shot.tilt in 0..maxTilt) {
-            "Pan within $MAX_SHOT_POSITION steps of home, tilt 0 to $maxTilt (never below home, never above t800 at 1/8 step)"
+            "Pan within $MAX_SHOT_POSITION steps of home, tilt 0 to $maxTilt (never below home, never above t700 at 1/8 step)"
         }
         require(shot.top in -PWM_MAX..PWM_MAX && shot.bottom in -PWM_MAX..PWM_MAX) { "Wheel speeds are -4095 to 4095" }
         require(shot.balls in 1..9) { "1 to 9 balls per shot" }

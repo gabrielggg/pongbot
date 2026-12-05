@@ -39,7 +39,7 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.6.2", state.robot.status.firmwareVersion)
+        assertEquals("3.6.3", state.robot.status.firmwareVersion)
     }
 
     private fun idle(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))

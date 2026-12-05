@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-1.8-debug.apk`](apk/pongbot-1.8-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.8-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-1.9-debug.apk`](apk/pongbot-1.9-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/hopeful-planck-gihxvc/android/apk/pongbot-1.9-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -72,7 +72,7 @@ Training sessions are built from training balls, not wheel settings. For each ta
   | Advanced backspin | `B0 b580 t464` | `B0 b710 t465` | `B0 b815 t465` |
 
 - **Close to the net** a ball can only go so slow: below about 4 m/s (about 480 on one wheel) the wheels are outside anything tested. A spot too short for the arc gets that slowest ball, launched higher so it clears the net and drops. Every training ball reaches down to about 1.57 to 1.61 m from the robot's end line, 20 to 24 cm past the net. Closer than that, the table shades the band for the picked target and the target gets a warning.
-- **The fastest** training ball is 11 m/s (about 1300 on one wheel). Every one reaches the far corners well below `t800`, the highest tilt.
+- **The fastest** training ball is 11 m/s (about 1300 on one wheel). Every one stays below `t700`, the highest tilt: the highest any of them needs is about `t630`, for an advanced topspin just past the net, lifted to clear it.
 - **Test balls with any wheels teach all of them.** Each marked test ball tells the app how fast its wheels really sent the ball, and the wheel speeds are fitted to all of them together with the three tested shots. So one test ball changes the wheels of every training ball, at every length.
 - **Manual** keeps a target's wheels as they are and lets you pick one of your shots instead (Topspin, Long topspin, Backspin, Short backspin, No spin and the ones you saved in the Spin tab). That's the place to play with wheel values; the Spin tab is the other.
 
@@ -115,7 +115,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 
 - **Spin view:** both wheels turn at their real speed and direction, and the ball shows its spin. Below it you get the spin (topspin, backspin or none) and the ball speed.
 - **Launcher wheels:** the top wheel (`B`) and the bottom wheel (`b`), from −4095 to 4095. Left of the middle turns a wheel backwards, for stronger spin; that needs firmware 3.5.0 or newer. Use − and + for exact values in steps of 25. **Swap spin** swaps the two wheels, and **Stop wheels** turns both off.
-- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`). Tilt stays between home and `t800` (37° above level), as the firmware does from 3.6.2.
+- **Height:** the tilt (`t`), in steps from home, and the gun's angle against level. **Level** makes the gun level (`t400`). Tilt stays between home and `t700` (28° above level), as the firmware does from 3.6.3. The manual Short backspin aimed at the far end would need about `t716`, so it gets an out-of-reach warning there.
 - **Shots:** **Topspin** (`B750 b0 t500`, a mid-table ball), **Backspin** (`B500 b600 t450`, a long ball) and **Short backspin** (`B0 b600 t500`) are the tested settings. **Long topspin** (`B1000 b0 t480`) is worked out from them and not tested yet. **No spin** runs both wheels at 600. Tap a shot to apply it, and tap **Save** to keep the current wheels and height as your own shot.
 
 ### Aim

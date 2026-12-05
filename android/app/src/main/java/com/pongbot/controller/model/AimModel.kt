@@ -252,7 +252,7 @@ class AimModel(private val calibration: Calibration) {
         val depth = depthFit(spin, range, stepMode)
         // Never below home: the gun rests on a stop there
         val low = maxOf(0.0, depth.anchorDeg - MAX_TILT_BELOW_ANCHOR)
-        // Nor above t800 (at 1/8 step), the highest the firmware lets the gun go
+        // Nor above t700 (at 1/8 step), the highest the firmware lets the gun go
         val high = maxOf(low, minOf(depth.anchorDeg + MAX_TILT_ABOVE_ANCHOR, Commands.MAX_TILT_EIGHTH_STEPS / tiltPerDeg8))
         var tiltDeg = depth.tiltFor(range, low, high)
         var outOfReach = (tiltDeg <= low && depth.rangeAt(low) > range + REACH_SLACK) ||
