@@ -13,8 +13,9 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.6.4), including ball programs and shot programs with the firmware's timing, and runs out of
- * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts.
+ * firmware (version 3.7.0), including ball programs and shot programs with the firmware's timing, and runs out of
+ * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts. Like the firmware, it doesn't
+ * move until it's calibrated ('h').
  */
 class DemoRobotLink(
     private val scope: CoroutineScope,
@@ -34,7 +35,9 @@ class DemoRobotLink(
     private var invertPan = false
     private var invertTilt = false
     private var invertTurret = false
-    private var driversOn = true
+    // Like firmware 3.7.0 at power-on: motors off and not calibrated, so nothing moves until 'h'
+    private var driversOn = false
+    private var calibrated = false
     private var topWheel = 0
     private var bottomWheel = 0
     private var panSteps = 0L
@@ -67,15 +70,9 @@ class DemoRobotLink(
             'p' -> handlePan(value)
             'x' -> handleFeed(value)
             // The firmware turns positive tilt values backwards, and never below home (the gun's rest stop)
-            't' -> tiltSteps = (tiltSteps - leadingLong(value)).coerceIn(-Commands.maxTiltSteps(stepMode).toLong(), 0L)
-            'h' -> {
-                panSteps = 0
-                tiltSteps = 0
-            }
-            'e' -> {
-                driversOn = !driversOn
-                say(if (driversOn) "Motors enabled." else "Motors disabled.")
-            }
+            't' -> if (calibratedOrRefuse()) tiltSteps = (tiltSteps - leadingLong(value)).coerceIn(-Commands.maxTiltSteps(stepMode).toLong(), 0L)
+            'h' -> setHome()
+            'e' -> toggleDrivers()
             'm' -> handleStepMode(value)
             's' -> setMaxSpeed(Axis.PAN, value)
             'S' -> setMaxSpeed(Axis.TILT, value)
@@ -107,12 +104,49 @@ class DemoRobotLink(
         }
     }
 
+    /** Anything that moves the robot asks first: until 'h' the answer is no, with the reason. */
+    private fun calibratedOrRefuse(): Boolean {
+        if (!calibrated) say(NOT_CALIBRATED)
+        return calibrated
+    }
+
+    private fun stopFeedingAndSay() {
+        if (feeding == FeedingMode.OFF) return
+        stopFeeding()
+        say("Slider stopped.")
+    }
+
+    private fun setHome() {
+        stopFeedingAndSay()
+        panSteps = 0
+        tiltSteps = 0
+        if (!driversOn) {
+            driversOn = true
+            say("Motors enabled.")
+        }
+        calibrated = true
+        say("Home set: pan and tilt count from here.")
+    }
+
+    private fun toggleDrivers() {
+        driversOn = !driversOn
+        say(if (driversOn) "Motors enabled." else "Motors disabled.")
+        if (driversOn) return
+        // With the motors off the robot can be turned by hand: everything stops and it needs calibrating again
+        stopFeedingAndSay()
+        if (topWheel != 0) setWheel(Wheel.TOP, "0")
+        if (bottomWheel != 0) setWheel(Wheel.BOTTOM, "0")
+        calibrated = false
+        say(NOT_CALIBRATED)
+    }
+
     private fun handlePan(value: String) {
         if (value == "0") {
             if (feeding == FeedingMode.PROGRAM) stopFeeding()
             say("Ball program stopped.")
             return
         }
+        if (!calibratedOrRefuse()) return
         val match = PROGRAM.matchEntire(value)
         if (match != null) {
             val (left, center, right, seconds) = match.destructured
@@ -183,6 +217,7 @@ class DemoRobotLink(
             say("Ball program stopped.")
             return
         }
+        if (!calibratedOrRefuse()) return
         val seconds = value.toDoubleOrNull()
         if (!DECIMAL.matches(value) || seconds == null || seconds <= 0 || seconds > Commands.MAX_SECONDS_PER_BALL) {
             say("Invalid shot program: the time per ball must be more than 0 and at most 60 seconds.")
@@ -316,6 +351,7 @@ class DemoRobotLink(
             say("Slider stopped.")
             return
         }
+        if (!calibratedOrRefuse()) return
         pauseMs = ms.coerceAtMost(Commands.MAX_FEED_PAUSE_MS.toLong()).toInt()
         say("Slider pause: $pauseMs ms")
         if (feeding == FeedingMode.AT_POSITION) return
@@ -384,6 +420,7 @@ class DemoRobotLink(
 
     private fun setWheel(wheel: Wheel, value: String) {
         val speed = leadingLong(value).coerceIn(-Commands.PWM_MAX.toLong(), Commands.PWM_MAX.toLong()).toInt()
+        if (speed != 0 && !calibratedOrRefuse()) return // Stopping a wheel always works
         val current = if (wheel == Wheel.TOP) topWheel else bottomWheel
         val braking = (speed > 0 && current < 0) || (speed < 0 && current > 0)
         if (wheel == Wheel.TOP) topWheel = speed else bottomWheel = speed
@@ -395,6 +432,7 @@ class DemoRobotLink(
         val lines = mutableListOf(
             "---Status---",
             "Enable state: ${bit(driversOn)}",
+            "Calibrated: ${bit(calibrated)}",
             "Pan/tilt step mode: $stepMode",
             "Slider step mode: 1",
             "Pan angle: ${f3(panSteps / Geometry.panStepsPerDegree(stepMode))}º",
@@ -433,7 +471,7 @@ class DemoRobotLink(
             "Ball switch: released",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.6.4",
+            "Version: 3.7.0",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",
@@ -466,6 +504,7 @@ class DemoRobotLink(
     private fun leadingDouble(value: String): Double = LEADING_DOUBLE.find(value)?.value?.toDoubleOrNull() ?: 0.0
 
     private companion object {
+        const val NOT_CALIBRATED = "Not calibrated: put the robot at home and send h."
         const val PAN_MOVE_MS = 500L
         const val PAN_AFTER_BALL_MS = 250L
         const val OUT_OF_BALLS_SEARCH_MS = 1200L

@@ -70,8 +70,8 @@
 #define INSTRUCTION_STEP_MODE 'm' //Pan/tilt step mode: m1, m2, m4, m8, m16 (the slider always stays at full step)
 #define INSTRUCTION_PAN_MOVE 'p' //p<steps> relative move; p<L><C><R>-<seconds> ball program, e.g. p353-2 = 3 left, 5 center, 3 right, 2 s per ball; p0 stops
 #define INSTRUCTION_TILT_MOVE 't' //t<steps> relative move
-#define INSTRUCTION_SET_HOME 'h'
-#define INSTRUCTION_ENABLE 'e' //Toggle the stepper drivers on/off
+#define INSTRUCTION_SET_HOME 'h' //Calibrate: the robot has been put at home by hand. Until then nothing moves (see calibrated)
+#define INSTRUCTION_ENABLE 'e' //Toggle the stepper drivers on/off. Off also stops feeding and the wheels, and needs calibrating again
 #define INSTRUCTION_SET_PAN_SPEED 's' //degrees/second
 #define INSTRUCTION_SET_TILT_SPEED 'S' //degrees/second
 #define INSTRUCTION_SET_SLIDER_SPEED 'X' //mm/second at the turret rim
@@ -84,12 +84,12 @@
 #define INSTRUCTION_ADD_SHOT 'a' //a<pan>,<tilt>,<top>,<bottom>,<balls>: adds a shot, e.g. a-400,500,750,0,3 (pan and tilt in steps from home; tilt 0 or more)
 #define INSTRUCTION_RUN_SHOT_PROGRAM 'g' //g<seconds per ball> runs the shot program, e.g. g2; g0 stops
 #define INSTRUCTION_SLIDER_FEED 'x' //x<pause ms> feed balls at the current pan position, stopping the turret <pause ms> after each ball; x0 stops all feeding
-#define INSTRUCTION_BOTTOM_MOTOR_SPEED 'b' //Bottom launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
-#define INSTRUCTION_TOP_MOTOR_SPEED 'B' //Top launcher wheel, PWM -4095 to 4095 (negative = opposite direction)
+#define INSTRUCTION_BOTTOM_MOTOR_SPEED 'b' //Bottom launcher wheel, PWM -2048 to 2048: at most half power (negative = opposite direction)
+#define INSTRUCTION_TOP_MOTOR_SPEED 'B' //Top launcher wheel, PWM -2048 to 2048: at most half power (negative = opposite direction)
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.6.4"
+#define VERSION_NUMBER "3.7.0"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

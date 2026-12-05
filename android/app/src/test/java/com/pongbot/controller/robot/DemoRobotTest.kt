@@ -11,11 +11,54 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DemoRobotTest {
+    /** Like the robot after power-on, the demo moves only once it's calibrated at home. */
+    private fun kotlinx.coroutines.test.TestScope.calibrate(robot: DemoRobotLink, lines: MutableList<String>) {
+        launch { robot.send("h") }
+        runCurrent()
+        assertEquals(listOf("Motors enabled.", "Home set: pan and tilt count from here."), lines.toList())
+        lines.clear()
+    }
+
+    @Test
+    fun nothingMovesUntilCalibratedAndMotorsOffForgetHome() = runTest {
+        val robot = DemoRobotLink(backgroundScope)
+        val parser = ReplyParser()
+        val lines = mutableListOf<String>()
+        backgroundScope.launch { robot.lines.collect { lines += it } }
+        val refusal = "Not calibrated: put the robot at home and send h."
+        for (command in listOf("p100", "p353-2", "t100", "x2000", "B500", "b-500", "g2")) robot.send(command)
+        robot.send("B0")
+        robot.send("p0")
+        robot.send("R")
+        runCurrent()
+        assertEquals(List(7) { refusal } + listOf("Top motor: 0", "Ball program stopped."), lines.take(9))
+        assertEquals(RobotEvent.NotCalibrated(refusal), parser.parse(refusal))
+        val status = lines.mapNotNull { parser.parse(it) }.filterIsInstance<RobotEvent.StatusReport>().single().status
+        assertEquals(false, status.calibrated)
+        assertEquals(false, status.driversEnabled)
+        assertEquals(0.0, status.panAngle!!, 1e-9)
+        lines.clear()
+        // Calibrated, it moves; motors off forget home again, and stop the wheels
+        calibrate(robot, lines)
+        robot.send("B800")
+        robot.send("p100")
+        robot.send("e")
+        robot.send("p100")
+        robot.send("e")
+        robot.send("t50")
+        runCurrent()
+        assertEquals(
+            listOf("Top motor: 800", "Manual pan movement: 100 steps", "Motors disabled.", "Top motor: 0", refusal, refusal, "Motors enabled.", refusal),
+            lines.toList(),
+        )
+        robot.close()
+    }
     @Test
     fun ballProgramRunsLikeTheFirmwareUntilTheTurretIsEmpty() = runTest {
         val robot = DemoRobotLink(backgroundScope, turretCapacity = 15)
         val lines = mutableListOf<String>()
         backgroundScope.launch { robot.lines.collect { lines += it } }
+        calibrate(robot, lines)
 
         robot.send("p353-2")
         runCurrent()
@@ -39,6 +82,7 @@ class DemoRobotTest {
         val robot = DemoRobotLink(backgroundScope, turretCapacity = 8)
         val lines = mutableListOf<String>()
         backgroundScope.launch { robot.lines.collect { lines += it } }
+        calibrate(robot, lines)
 
         robot.send("g2")
         robot.send("n")
@@ -83,6 +127,7 @@ class DemoRobotTest {
         val robot = DemoRobotLink(backgroundScope)
         val lines = mutableListOf<String>()
         backgroundScope.launch { robot.lines.collect { lines += it } }
+        calibrate(robot, lines)
         robot.send("n")
         repeat(17) { robot.send("a0,0,0,0,1") }
         runCurrent()
@@ -117,6 +162,7 @@ class DemoRobotTest {
         val parser = ReplyParser()
         val lines = mutableListOf<String>()
         backgroundScope.launch { robot.lines.collect { lines += it } }
+        calibrate(robot, lines)
         robot.send("t200")
         robot.send("t-500")
         robot.send("R")
@@ -135,6 +181,7 @@ class DemoRobotTest {
         val parser = ReplyParser()
         val lines = mutableListOf<String>()
         backgroundScope.launch { robot.lines.collect { lines += it } }
+        calibrate(robot, lines)
         robot.send("t900")
         robot.send("R")
         robot.send("n")
@@ -153,6 +200,10 @@ class DemoRobotTest {
         val parser = ReplyParser()
         val events = mutableListOf<RobotEvent>()
         backgroundScope.launch { robot.lines.collect { line -> parser.parse(line)?.let { events += it } } }
+        robot.send("h")
+        runCurrent()
+        assertEquals(listOf(RobotEvent.DriversEnabled(true), RobotEvent.HomeSet), events.toList())
+        events.clear()
 
         robot.send("B750")
         robot.send("b-300")
@@ -166,7 +217,9 @@ class DemoRobotTest {
         assertEquals(RobotEvent.Rejected("Invalid ball program."), events[2])
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), events[3])
         val status = (events[4] as RobotEvent.StatusReport).status
-        assertEquals("3.6.4", status.firmwareVersion)
+        assertEquals("3.7.0", status.firmwareVersion)
+        assertEquals(true, status.calibrated)
+        assertEquals(true, status.driversEnabled)
         assertEquals(750, status.topWheel)
         assertEquals(-300, status.bottomWheel)
         assertEquals(150.0, status.turretSpeed!!, 1e-9)

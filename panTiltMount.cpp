@@ -75,7 +75,12 @@ static Settings settings = DEFAULT_SETTINGS;
 /* Runtime state                                                                                                                                          */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-static bool enable_state = true;
+static bool enable_state = false; //The stepper drivers start off: pan and tilt can be turned by hand until calibrated
+
+//Pan and tilt only count from home once 'h' has said the robot is there, so until then nothing that moves the robot runs:
+//pan, tilt, programs, feeding and the wheels. False at power-on, and again whenever the motors are turned off, since the
+//robot can then be moved by hand.
+static bool calibrated = false;
 
 static float pan_steps_per_degree = 0; //Depend on the pan/tilt step mode, set by applyPanTiltScaling()
 static float tilt_steps_per_degree = 0;
@@ -306,6 +311,16 @@ static void toggleSteppersEnabled(void){
     }
 }
 
+static void printNotCalibrated(void){
+    printi(F("Not calibrated: put the robot at home and send h.\n"));
+}
+
+//Anything that moves the robot asks this first: until 'h', it says why not and refuses
+static bool calibratedOrRefuse(void){
+    if(!calibrated) printNotCalibrated();
+    return calibrated;
+}
+
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Launcher wheels (DC motors on the PCA9685)                                                                                                             */
 /*                                                                                                                                                        */
@@ -419,6 +434,7 @@ static int dcMotorTarget(const DcMotor &motor){
 
 static void handleWheelCommand(DcMotor &motor, long speed){
     speed = constrain(speed, -DC_MOTOR_MAX_PWM, DC_MOTOR_MAX_PWM);
+    if(speed != 0 && !calibratedOrRefuse()) return; //Stopping a wheel always works
     bool braking = setDcMotorSpeed(motor, speed);
     printi((&motor == &top_wheel) ? F("Top motor: ") : F("Bottom motor: "), speed, braking ? F(" (braking first)\n") : F("\n"));
 }
@@ -881,6 +897,7 @@ static void printFeedingStatus(void){
 static void debugReport(void){
     printi(F("---Status---\n"));
     printi(F("Enable state: "), (int)enable_state);
+    printi(F("Calibrated: "), (int)calibrated);
     printi(F("Pan/tilt step mode: "), (int)settings.panTiltStepMode);
     printi(F("Slider step mode: "), (int)SLIDER_STEP_MODE);
     printi(F("Pan angle: "), panStepsToDegrees(stepper_pan.currentPosition()), 3, F("º\n"));
@@ -919,6 +936,7 @@ static void handleFeederCommand(long pauseMs){
         printi(F("Slider stopped.\n"));
         return;
     }
+    if(!calibratedOrRefuse()) return;
     if(pauseMs > MAX_FEED_PAUSE_MS) pauseMs = MAX_FEED_PAUSE_MS;
     startContinuousFeeding((unsigned long)pauseMs);
     printi(F("Slider pause: "), (unsigned long)pauseMs, F(" ms\n"));
@@ -972,6 +990,7 @@ static void handlePanCommand(const char *value){
         printi(F("Ball program stopped.\n"));
         return;
     }
+    if(!calibratedOrRefuse()) return;
 
     uint8_t counts[3];
     float secondsPerBall = 0;
@@ -1084,6 +1103,7 @@ static void handleGo(const char *value){
         printi(F("Ball program stopped.\n"));
         return;
     }
+    if(!calibratedOrRefuse()) return;
     float seconds = atof(value);
     if(!isDecimal(value) || seconds <= 0 || seconds > MAX_PROGRAM_SECONDS_PER_BALL){
         printi(F("Invalid shot program: the time per ball must be more than 0 and at most 60 seconds.\n"));
@@ -1095,6 +1115,40 @@ static void handleGo(const char *value){
     }
     startShotProgram((unsigned long)(seconds * 1000.0 + 0.5));
     printShotProgram();
+}
+
+static void stopFeedingAndSay(void){
+    if(feed_mode == FEED_OFF) return;
+    stopFeeding();
+    printi(F("Slider stopped.\n"));
+}
+
+//h: the robot has been put at home by hand, the gun resting on its stop and pointing straight down the table. Pan and
+//tilt count from here, the motors hold it there, and from now on it may move.
+static void handleSetHome(void){
+    stopFeedingAndSay(); //A program running on would send its next shots astray
+    stepper_pan.setCurrentPosition(0);
+    stepper_tilt.setCurrentPosition(0);
+    if(feed_state != FEED_SEARCHING){
+        stepper_slider.setCurrentPosition(0); //Never interrupt the turret while it is turning
+    }
+    if(!enable_state) toggleSteppersEnabled();
+    calibrated = true;
+    printi(F("Home set: pan and tilt count from here.\n"));
+}
+
+//e: turns the stepper drivers off, or back on. While they're off pan and tilt can be turned by hand, so the robot no
+//longer knows where home is: feeding and the wheels stop, and nothing moves again until 'h'.
+static void handleEnableCommand(void){
+    toggleSteppersEnabled();
+    if(enable_state) return;
+    stopFeedingAndSay();
+    stepper_pan.setCurrentPosition(stepper_pan.currentPosition()); //Stop where they are: the drivers are off
+    stepper_tilt.setCurrentPosition(stepper_tilt.currentPosition());
+    if(dcMotorTarget(top_wheel) != 0) handleWheelCommand(top_wheel, 0);
+    if(dcMotorTarget(bottom_wheel) != 0) handleWheelCommand(bottom_wheel, 0);
+    calibrated = false;
+    printNotCalibrated();
 }
 
 static void handleCommand(char instruction, const char *value){
@@ -1131,19 +1185,15 @@ static void handleCommand(char instruction, const char *value){
         }
         break;
         case INSTRUCTION_TILT_MOVE:{
-            tiltMoveSteps(valueInt);
+            if(calibratedOrRefuse()) tiltMoveSteps(valueInt);
         }
         break;
         case INSTRUCTION_SET_HOME:{
-            stepper_pan.setCurrentPosition(0);
-            stepper_tilt.setCurrentPosition(0);
-            if(feed_state != FEED_SEARCHING){
-                stepper_slider.setCurrentPosition(0); //Never interrupt the turret while it is turning
-            }
+            handleSetHome();
         }
         break;
         case INSTRUCTION_ENABLE:{
-            toggleSteppersEnabled();
+            handleEnableCommand();
         }
         break;
         case INSTRUCTION_STEP_MODE:{
@@ -1294,13 +1344,15 @@ void initPanTilt(void){
     setTiltInverted(settings.invertTilt);
     setSliderInverted(settings.invertSlider);
 
-    digitalWrite(PIN_ENABLE, LOW); //Enable the stepper drivers
-    enable_state = true;
+    digitalWrite(PIN_ENABLE, HIGH); //Stepper drivers off until calibrated, so pan and tilt can be turned by hand to home
+    enable_state = false;
 
     Wire.begin();
     pca.begin();
     pca.setPWMFreq(PCA9685_PWM_FREQUENCY);
     stopDcMotors();
+    printi(F("Motors disabled.\n"));
+    printNotCalibrated();
 }
 
 void mainLoopIteration(void){

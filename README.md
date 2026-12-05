@@ -78,6 +78,8 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 - A value can be up to 32 characters, and a number up to 9 digits. A longer command isn't run: the reply is `Invalid command: longer than 32 characters.`
 - Unknown letters are ignored.
 
+**Calibrate first.** After power-on the robot won't move: put it at home by hand, the gun resting on its stop and pointing straight down the middle of the table, then send `h`. Until then it refuses anything that moves it. See [Calibration](#calibration-drivers-and-step-mode-h-e-m).
+
 ### Quick reference
 
 | Command | What it does |
@@ -92,8 +94,8 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 | `x<ms>` | Feed balls at the current pan position, stopping the turret `<ms>` after each ball |
 | `x0` | Stop all feeding |
 | `t<steps>` | Move tilt by a number of steps |
-| `h` | Make the current position home |
-| `e` | Turn the stepper drivers off, or back on |
+| `h` | Calibrate: the robot is at home. Nothing moves until it's sent |
+| `e` | Turn the stepper drivers off (then calibrate again), or back on |
 | `m<mode>` | Pan/tilt step mode: 1, 2, 4, 8 or 16 |
 | `s<°/s>` | Pan maximum speed |
 | `S<°/s>` | Tilt maximum speed |
@@ -109,6 +111,7 @@ Use 9600 baud. Each command is one letter followed by an optional value, for exa
 Example session:
 
 ```
+h          calibrate: the robot is at home (nothing moves before this)
 B750       top wheel at about 18 %
 b0         bottom wheel stopped: topspin
 t500       aim a little higher
@@ -264,15 +267,22 @@ Any other `p` value is rejected with `Invalid pan command.`
 
 **`t<steps>`** moves tilt by `<steps>`, counted from where it's already heading. Positive values turn the tilt motor backwards (as in the original firmware). Use `I1` to flip the direction. At 1/8 step, one step is about 0.093°, so `t100` is about 9°. No reply.
 
-Tilt never goes below home. On pongbot, home is where the gun rests on its stop when the robot is switched on: 53° up from straight down, 37° below level. `t400` turns it those 37° to level (measured). The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, make tilt's home that rest position: switch the robot on with the gun resting, and only use `h` with the gun back at rest.
+Tilt never goes below home. On pongbot, tilt's home is where the gun rests on its stop: 53° up from straight down, 37° below level. `t400` turns it those 37° to level (measured). The stop is a physical limit, so a `t` move that would go below home stops at home, instead of pushing against the stop and losing steps. For the same reason, calibrate (`h`) with the gun resting on its stop.
 
 Tilt never goes above `t700` either, counted at 1/8 step from that rest position: 65° up from rest, 28° above level (`TILT_MAX_EIGHTH_STEPS`). A `t` move that would go higher stops at `t700`, and a shot asking for more is refused. In other step modes the top is the same angle: `t1400` at 1/16 step, `t350` at 1/4 step.
 
-### Home, drivers and step mode: `h`, `e`, `m`
+### Calibration, drivers and step mode: `h`, `e`, `m`
 
-**`h`** makes the current position home (0) for pan and tilt, and for the turret unless it's turning. Ball program positions are measured from pan's home. At power-on, home is wherever the motors happen to be. No reply.
+**`h`** calibrates: it tells the robot it's at home. Put it there by hand first: the gun resting on its stop and pointing straight down the middle of the table. Pan and tilt then count from there (the turret too), the stepper drivers turn on if they were off, and the robot may move. Ball program and shot positions are measured from home. Replies: `Motors enabled.` (if they were off) and `Home set: pan and tilt count from here.` If the robot was feeding, it stops first (`Slider stopped.`), so a running program can't carry on from a home that moved.
 
-**`e`** turns all three stepper drivers off, or back on. Replies: `Motors disabled.` and `Motors enabled.` While the drivers are off, the motors can be turned by hand without the firmware noticing, and any moves you send are counted but not made. Send `h` after turning them back on if anything moved.
+Until it's calibrated, the robot refuses anything that moves it, with `Not calibrated: put the robot at home and send h.`:
+
+- `p` moves and ball programs, `t`, `x`, `g`, and `B` or `b` other than 0.
+- Stopping always works (`p0`, `g0`, `x0`, `B0`, `b0`), and so do the shot list (`n`, `a`), the settings, `U` and `R`.
+
+At power-on the robot isn't calibrated, and its stepper drivers are off so that pan and tilt can be turned by hand to home. It says so: `Motors disabled.` and `Not calibrated: put the robot at home and send h.` The status report shows `Calibrated: 0` or `1`.
+
+**`e`** turns all three stepper drivers off, or back on. Replies: `Motors disabled.` and `Motors enabled.` While they're off, pan and tilt can be turned by hand, so turning them off also stops feeding and the wheels (`Slider stopped.`, `Top motor: 0`, `Bottom motor: 0`) and forgets home (`Not calibrated: ...`). Send `h` once the robot is back at home: `e` alone turns the drivers back on but doesn't calibrate, while `h` does both.
 
 **`m<mode>`** sets the pan/tilt step mode: `1`, `2`, `4`, `8` or `16`, meaning full step to 1/16 step. The default is 8. The turret always stays at full step. Reply: `Set to 16 step mode.`
 
@@ -324,11 +334,12 @@ The bigger the difference between the two wheels, the more spin. The faster both
 
 **`U`** saves the settings to EEPROM (see [Settings saved in EEPROM](#settings-saved-in-eeprom)). Reply: `Saved to EEPROM.`
 
-**`R`** prints a status report. The motors pause while it prints (about a second), so send it when nothing is moving. This is the report right after power-on with the default settings:
+**`R`** prints a status report. The motors pause while it prints (about a second), so send it when nothing is moving. This is the report right after power-on with the default settings, before calibrating:
 
 ```
 ---Status---
-Enable state: 1
+Enable state: 0
+Calibrated: 0
 Pan/tilt step mode: 8
 Slider step mode: 1
 Pan angle: 0.000º
@@ -346,7 +357,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.6.4
+Version: 3.7.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -403,7 +414,7 @@ The most torque a stepper can give is still set by its driver's current limit (t
 - At power-on, the saved settings are loaded.
 - If you change a default in `DEFAULT_SETTINGS` (in `panTiltMount.cpp`) and upload again, the next power-on replaces the saved settings with the new defaults.
 
-These aren't saved and are reset at every power-on: feeding, ball programs and the shot list (off and empty), the launcher wheels (off) and the positions (home is wherever the motors are).
+These aren't saved and are reset at every power-on: feeding, ball programs and the shot list (off and empty), the launcher wheels (off), the positions and the calibration (the robot waits for `h`, with the stepper drivers off).
 
 ## Settings in the code
 
@@ -463,7 +474,7 @@ The functions in `panTiltMount.cpp`, by section:
 
 **Setup and main loop**
 
-- `initPanTilt()`: starts serial, sets up the pins and the ball switch interrupt, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, turns the stepper drivers on, starts the PCA9685 and turns the DC motors off.
+- `initPanTilt()`: starts serial, sets up the pins and the ball switch interrupt, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, leaves the stepper drivers off until calibrated, starts the PCA9685, turns the DC motors off and says the robot needs calibrating.
 - `mainLoop()`: runs `mainLoopIteration()` forever.
 - `mainLoopIteration()`: one pass of the main loop, as described above.
 
@@ -510,7 +521,8 @@ The functions in `panTiltMount.cpp`, by section:
 
 - `panMoveSteps(steps)` and `tiltMoveSteps(steps)`: relative moves, for the `p` and `t` commands. Tilt stops at home rather than going below it.
 - `setPanInverted()`, `setTiltInverted()` and `setSliderInverted()`: the `i`, `I` and `j` commands.
-- `toggleSteppersEnabled()`: the `e` command.
+- `toggleSteppersEnabled()`: turns the stepper drivers on or off.
+- `calibratedOrRefuse()` and `printNotCalibrated()`: the calibration lock. Everything that moves the robot asks first, and until `h` the answer is no, with the reason.
 - `panDegreesToSteps()`, `tiltDegreesToSteps()`, `panStepsToDegrees()`, `tiltStepsToDegrees()`, `sliderMillimetresToSteps()` and `sliderStepsToMillimetres()`: unit conversions.
 
 **Launcher wheels**
@@ -529,6 +541,9 @@ The functions in `panTiltMount.cpp`, by section:
 - `executeCommand()`: runs the collected command, or rejects it if it was too long.
 - `handleCommand(instruction, value)`: chooses what to do for each command letter.
 - `handlePanCommand(value)`: the `p` command: ball program, manual move or `p0`.
+- `handleSetHome()`: the `h` command: stops feeding, sets home, turns the drivers on and unlocks the robot.
+- `handleEnableCommand()`: the `e` command. Turning the drivers off also stops feeding and the wheels and locks the robot until `h`.
+- `stopFeedingAndSay()`: stops any feeding and says so, for `h` and `e`.
 - `parseBallProgram(value, counts, secondsPerBall)` and `isInteger(value)`: check the `p` value.
 - `handleFeederCommand(pauseMs)`: the `x` command.
 - `handleNewShotProgram()`, `handleAddShot(value)` and `handleGo(value)`: the `n`, `a` and `g` commands.

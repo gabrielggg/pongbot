@@ -220,6 +220,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         when (event) {
             // While a program is being sent, the sending reports what went wrong
             is RobotEvent.Rejected -> if (uploadJob?.isActive != true) message(event.message)
+            is RobotEvent.NotCalibrated -> if (uploadJob?.isActive != true) message(CALIBRATE_FIRST)
             is RobotEvent.ShotBall -> onTestBallFired()
             RobotEvent.ProgramStopped, RobotEvent.OutOfBalls -> {
                 val test = _state.value.test
@@ -243,6 +244,10 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun addTarget(point: TablePoint) {
         val current = _state.value
+        if (point.depth < Table.MIN_TARGET_DEPTH) {
+            message("Too close to the net: targets start ${(Table.NO_TARGET_ZONE * 100).roundToInt()} cm past it")
+            return
+        }
         if (current.targets.targets.size >= TargetProgram.MAX_TARGETS) {
             message("A program can have up to ${TargetProgram.MAX_TARGETS} targets")
             return
@@ -368,6 +373,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     private fun readyForShots(current: UiState): Boolean {
         when {
             link == null -> message("Connect to the robot first")
+            !current.robot.homeSet -> message(CALIBRATE_FIRST)
             !current.robot.status.supportsShotPrograms ->
                 message("Targets need firmware 3.6.0 or newer. Upload the new firmware to the robot.")
             current.upload != null -> Unit // Already sending
@@ -536,7 +542,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             // Listen before sending, so a quick reply isn't missed
             val waiting = async(start = CoroutineStart.UNDISPATCHED) {
                 withTimeoutOrNull(REPLY_TIMEOUT_MS) {
-                    events.mapNotNull { event -> if (event is RobotEvent.Rejected) event else match(event) }.first()
+                    events.mapNotNull { event -> if (event is RobotEvent.Rejected || event is RobotEvent.NotCalibrated) event else match(event) }.first()
                 }
             }
             if (!send(command)) {
@@ -549,6 +555,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         return when (reply) {
             null -> throw ProgramRefused("The robot didn't answer \"$command\". Check the connection and try again.")
             is RobotEvent.Rejected -> throw ProgramRefused("The robot refused \"$command\": ${reply.message}")
+            is RobotEvent.NotCalibrated -> throw ProgramRefused(CALIBRATE_FIRST)
             else -> reply as T
         }
     }
@@ -592,10 +599,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             message("Put at least one ball on the table first")
             return
         }
-        if (link == null) {
-            message("Connect to the robot first")
-            return
-        }
+        if (!mayMove()) return
         spinUpJob?.cancel()
         uploadJob?.cancel()
         val shot = current.shotPresets.firstOrNull { it.name == current.drillShot }
@@ -622,7 +626,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun applyDrillChanges() {
         val drill = _state.value.drill
-        if (drill.total > 0) send(Commands.ballProgram(drill))
+        if (drill.total > 0 && mayMove()) send(Commands.ballProgram(drill))
     }
 
     override fun loadDrillPreset(preset: DrillPreset) = _state.update { it.copy(drill = preset.program) }
@@ -650,6 +654,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     // region Shots
 
     override fun setWheel(wheel: Wheel, pwm: Int, finished: Boolean) {
+        if (pwm != 0 && !mayMove()) return // Stopping a wheel always works
         val speed = if (_state.value.robot.status.supportsReverseWheels) {
             pwm.coerceIn(-Commands.PWM_MAX, Commands.PWM_MAX)
         } else {
@@ -679,10 +684,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun applyShot(shot: ShotPreset) {
-        if (link == null) {
-            message("Connect to the robot first")
-            return
-        }
+        if (!mayMove()) return
         setWheel(Wheel.TOP, shot.top, finished = true)
         setWheel(Wheel.BOTTOM, shot.bottom, finished = true)
         shot.tilt?.let { target -> moveTiltBy(target - _state.value.robot.tiltSteps) }
@@ -714,7 +716,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun jogPan(direction: Int) {
         val steps = direction * _state.value.panJog
-        if (steps != 0) send(Commands.pan(steps))
+        if (steps != 0 && mayMove()) send(Commands.pan(steps))
     }
 
     override fun jogTilt(direction: Int) = moveTiltBy((direction * _state.value.tiltJog).toLong())
@@ -725,7 +727,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun panToHome() {
         val steps = _state.value.robot.panSteps
-        if (steps != 0L) send(Commands.pan((-steps).toInt()))
+        if (steps != 0L && mayMove()) send(Commands.pan((-steps).toInt()))
     }
 
     override fun tiltToHome() = moveTiltBy(-_state.value.robot.tiltSteps)
@@ -736,9 +738,20 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         moveTiltBy(level - current.robot.tiltSteps)
     }
 
-    override fun setHome() {
-        if (send(Commands.SET_HOME)) _state.update { it.copy(robot = it.robot.copy(panSteps = 0, tiltSteps = 0)) }
+    override fun calibrate() {
+        if (link == null) {
+            message("Connect to the robot first")
+            return
+        }
+        // The robot stops a program too: it would carry on from a home that moved
+        uploadJob?.cancel()
+        spinUpJob?.cancel()
+        _state.update { it.copy(spinningUp = false, upload = null, test = it.test?.takeIf { t -> t.phase == TestPhase.MARKING }) }
+        if (send(Commands.SET_HOME)) markHomeSet()
     }
+
+    /** Firmware 3.7.0 confirms 'h' with "Home set"; older firmware says nothing, so the app counts it done once sent. */
+    private fun markHomeSet() = _state.update { it.copy(robot = it.robot.copy(homeSet = true, panSteps = 0, tiltSteps = 0)) }
 
     override fun setFeedPause(ms: Int) {
         val pause = ms.coerceIn(100, Commands.MAX_FEED_PAUSE_MS)
@@ -747,7 +760,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun startFeeding() {
-        send(Commands.feedHere(_state.value.feedPauseMs))
+        if (mayMove()) send(Commands.feedHere(_state.value.feedPauseMs))
     }
 
     override fun stopFeeding() {
@@ -761,7 +774,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     private fun moveTiltBy(steps: Long) {
         val robot = _state.value.robot
         val move = steps.coerceIn(-robot.tiltSteps, Commands.maxTiltSteps(robot.stepMode) - robot.tiltSteps)
-        if (move == 0L) return
+        if (move == 0L || !mayMove()) return
         if (send(Commands.tilt(move.toInt()))) {
             _state.update { it.copy(robot = it.robot.copy(tiltSteps = it.robot.tiltSteps + move)) }
         }
@@ -806,15 +819,28 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         // Keep the app's tilt position right for typed commands too
         when (text[0]) {
             't' -> text.substring(1).trim().toLongOrNull()?.let { steps ->
-                _state.update { it.copy(robot = it.robot.copy(tiltSteps = maxOf(0L, it.robot.tiltSteps + steps))) }
+                // Firmware 3.7.0 refuses it until calibrated; older firmware moves anyway
+                _state.update {
+                    if (it.robot.homeSet || it.robot.status.calibrated == null) it.copy(robot = it.robot.copy(tiltSteps = maxOf(0L, it.robot.tiltSteps + steps))) else it
+                }
             }
-            'h' -> _state.update { it.copy(robot = it.robot.copy(panSteps = 0, tiltSteps = 0)) }
+            'h' -> markHomeSet()
         }
     }
 
     override fun clearLog() = _state.update { it.copy(log = emptyList()) }
 
     // endregion
+
+    /** The robot may move: connected and calibrated. If not, says why. */
+    private fun mayMove(): Boolean {
+        when {
+            link == null -> message("Connect to the robot first")
+            !_state.value.robot.homeSet -> message(CALIBRATE_FIRST)
+            else -> return true
+        }
+        return false
+    }
 
     private fun send(command: String): Boolean {
         if (link == null) {
@@ -857,6 +883,9 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         const val MIN_SECONDS_PER_BALL = 0.3
         const val MAX_LOG_LINES = 400
         const val REPLY_TIMEOUT_MS = 3000L
+
+        const val CALIBRATE_FIRST = "Calibrate first: put the robot at home by hand, then press Calibrate"
+
         const val REFRESH_AFTER_PROGRAM_MS = 1500L
         const val TEST_SECONDS_PER_BALL = 3.0
         const val ON_TARGET_CM = 4

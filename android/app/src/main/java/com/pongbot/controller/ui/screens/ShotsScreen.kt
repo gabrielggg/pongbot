@@ -147,12 +147,13 @@ private fun WheelsCard(state: UiState, actions: PongbotActions) {
         subtitle = if (reverse) "Left of the middle turns a wheel backwards, for stronger spin" else "Speed of each wheel",
         icon = PongIcons.Speed,
     ) {
-        WheelControl(Wheel.TOP, "Top wheel", state.robot.topWheel, reverse, actions)
+        val enabled = !state.needsCalibration
+        WheelControl(Wheel.TOP, "Top wheel", state.robot.topWheel, reverse, enabled, actions)
         Spacer(Modifier.height(10.dp))
-        WheelControl(Wheel.BOTTOM, "Bottom wheel", state.robot.bottomWheel, reverse, actions)
+        WheelControl(Wheel.BOTTOM, "Bottom wheel", state.robot.bottomWheel, reverse, enabled, actions)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = actions::swapWheels, modifier = Modifier.weight(1f)) {
+            OutlinedButton(onClick = actions::swapWheels, enabled = enabled, modifier = Modifier.weight(1f)) {
                 Icon(PongIcons.Swap, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Swap spin")
@@ -172,7 +173,7 @@ private fun WheelsCard(state: UiState, actions: PongbotActions) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WheelControl(wheel: Wheel, title: String, pwm: Int, reverse: Boolean, actions: PongbotActions) {
+private fun WheelControl(wheel: Wheel, title: String, pwm: Int, reverse: Boolean, enabled: Boolean, actions: PongbotActions) {
     Surface(shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,6 +200,7 @@ private fun WheelControl(wheel: Wheel, title: String, pwm: Int, reverse: Boolean
                 PwmStepper(
                     pwm = pwm,
                     min = if (reverse) -Commands.PWM_MAX else 0,
+                    enabled = enabled,
                     onChange = { actions.setWheel(wheel, it, finished = true) },
                 )
             }
@@ -207,6 +209,7 @@ private fun WheelControl(wheel: Wheel, title: String, pwm: Int, reverse: Boolean
                 value = pwm.toFloat(),
                 onValueChange = { actions.setWheel(wheel, it.roundToInt(), finished = false) },
                 onValueChangeFinished = { actions.setWheel(wheel, pwm, finished = true) },
+                enabled = enabled,
                 valueRange = (if (reverse) -Commands.PWM_MAX.toFloat() else 0f)..Commands.PWM_MAX.toFloat(),
                 colors = SliderDefaults.colors(thumbColor = color),
                 track = { sliderState -> ZeroCenteredTrack(sliderState, color) },
@@ -248,16 +251,16 @@ private fun ZeroCenteredTrack(state: SliderState, color: Color) {
 
 /** - and + in steps of 25, for exact settings such as B750. */
 @Composable
-private fun PwmStepper(pwm: Int, min: Int, onChange: (Int) -> Unit) {
+private fun PwmStepper(pwm: Int, min: Int, enabled: Boolean, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        JogButton(PongIcons.Minus, "Slower", size = 36) { onChange((pwm - FINE_STEP).coerceAtLeast(min)) }
+        JogButton(PongIcons.Minus, "Slower", size = 36, enabled = enabled) { onChange((pwm - FINE_STEP).coerceAtLeast(min)) }
         Text(
             "$pwm",
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(min = 58.dp),
         )
-        JogButton(Icons.Default.Add, "Faster", size = 36) { onChange((pwm + FINE_STEP).coerceAtMost(Commands.PWM_MAX)) }
+        JogButton(Icons.Default.Add, "Faster", size = 36, enabled = enabled) { onChange((pwm + FINE_STEP).coerceAtMost(Commands.PWM_MAX)) }
     }
 }
 
@@ -270,9 +273,9 @@ private fun HeightCard(state: UiState, actions: PongbotActions) {
                 Text(formatSteps(robot.tiltSteps) + " steps", style = MaterialTheme.typography.headlineSmall)
                 Text(formatLevel(state.tiltAboveLevel), style = MaterialTheme.typography.bodySmall, color = Pong.TextMuted)
             }
-            JogButton(Icons.Default.KeyboardArrowDown, "Tilt down") { actions.jogTilt(-1) }
+            JogButton(Icons.Default.KeyboardArrowDown, "Tilt down", enabled = !state.needsCalibration) { actions.jogTilt(-1) }
             Spacer(Modifier.width(10.dp))
-            JogButton(Icons.Default.KeyboardArrowUp, "Tilt up") { actions.jogTilt(1) }
+            JogButton(Icons.Default.KeyboardArrowUp, "Tilt up", enabled = !state.needsCalibration) { actions.jogTilt(1) }
         }
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -287,15 +290,16 @@ private fun HeightCard(state: UiState, actions: PongbotActions) {
             }
             Spacer(Modifier.weight(1f))
             val level = (state.calibration.tilt.levelSteps * robot.stepMode / 8.0).toLong()
-            TextButton(onClick = actions::tiltToLevel, enabled = robot.tiltSteps != level) { Text("Level") }
+            TextButton(onClick = actions::tiltToLevel, enabled = !state.needsCalibration && robot.tiltSteps != level) { Text("Level") }
         }
     }
 }
 
 @Composable
-fun JogButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, size: Int = 52, onClick: () -> Unit) {
+fun JogButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, size: Int = 52, enabled: Boolean = true, onClick: () -> Unit) {
     FilledTonalIconButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.size(size.dp),
         colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = Pong.CardHighest, contentColor = Pong.Text),
     ) {
