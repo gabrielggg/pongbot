@@ -46,7 +46,7 @@
 #define STEPPER_STEPS_PER_REV 200.0 //1.8 degree stepper motors
 
 #define PAN_GEAR_RATIO 8.4705882352941176470588235294118 //144/17 teeth
-#define TILT_GEAR_RATIO 2.4324324324324324 //Measured on pongbot: t400 turns the gun 37 degrees, from its rest (53 degrees up from straight down) to level, at 1/8 step. The original pan/tilt head had 64/21 teeth
+#define TILT_GEAR_RATIO 3.047619047619047619047619047619 //64/21 teeth, the original pan/tilt head's: t400 turns the gun 29.5 degrees at 1/8 step. On pongbot the gun rests 30 degrees below level (measured), so t406 makes it level
 
 //The slider stepper drives the ball turret. It turns until the ball switch reports a ball, then stops.
 //Slider distances and speeds (the 'X' command, the debug report) are in millimetres at the turret rim.
@@ -56,8 +56,8 @@
 #define BALL_SEARCH_MAX_MM 120.0 //If the turret turns this far without a ball reaching the switch, feeding stops (turret empty or switch not working)
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
-#define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 65 degrees up from rest, 28 above level
-#define TILT_ACCELERATION 188.0 //degrees/second^2 (about 2030 steps/s^2 at 1/8 step, the same as before the tilt was measured)
+#define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 51.7 degrees up from rest, 21.7 above level
+#define TILT_ACCELERATION 150.0 //degrees/second^2 (about 2030 steps/s^2 at 1/8 step), as in the original firmware
 #define SLIDER_ACCELERATION 600.0 //mm/second^2 at the turret rim
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -89,7 +89,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.7.0"
+#define VERSION_NUMBER "3.7.1"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
