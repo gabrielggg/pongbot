@@ -8,6 +8,7 @@ import kotlin.math.sqrt
 /** The robot's mechanics, as set in the firmware's panTiltMount.h. */
 object Geometry {
     const val STEPS_PER_REV = 200.0
+    /** 144/17 teeth, as counted on pongbot: p400 turns pan 10.6° at 1/8 step. */
     const val PAN_GEAR_RATIO = 144.0 / 17.0
     /**
      * 64/21 teeth, the original pan/tilt head's: 400 steps turn the gun 29.5° at 1/8 step. On pongbot the gun rests 30°

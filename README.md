@@ -431,7 +431,7 @@ In `panTiltMount.h`:
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
 | `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step), as in the original firmware |
-| `PAN_GEAR_RATIO` | 144/17 | Pan gear reduction (teeth) |
+| `PAN_GEAR_RATIO` | 144/17 | Pan gear reduction (teeth), as counted on pongbot: `p400` turns pan 10.6° at 1/8 step |
 | `TILT_GEAR_RATIO` | 3.048 | Tilt motor turns per tilt turn: 64/21 teeth, as on the original head, so 400 steps turn the gun 29.5° at 1/8 step. On pongbot the gun rests 30° below level (measured), so `t406` makes it level. To set it from your own measurement: steps for the turn × 360 ÷ (degrees turned × 1600) |
 | `DEFAULT_PAN_TILT_STEP_MODE` | `EIGHTH_STEP` | Pan/tilt step mode in the default settings |
 | `BAUD_RATE` | 9600 | Serial speed |

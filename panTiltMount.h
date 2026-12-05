@@ -45,7 +45,7 @@
 
 #define STEPPER_STEPS_PER_REV 200.0 //1.8 degree stepper motors
 
-#define PAN_GEAR_RATIO 8.4705882352941176470588235294118 //144/17 teeth
+#define PAN_GEAR_RATIO 8.4705882352941176470588235294118 //144/17 teeth, as counted on pongbot: p400 turns pan 10.6 degrees at 1/8 step
 #define TILT_GEAR_RATIO 3.047619047619047619047619047619 //64/21 teeth, the original pan/tilt head's: t400 turns the gun 29.5 degrees at 1/8 step. On pongbot the gun rests 30 degrees below level (measured), so t406 makes it level
 
 //The slider stepper drives the ball turret. It turns until the ball switch reports a ball, then stops.

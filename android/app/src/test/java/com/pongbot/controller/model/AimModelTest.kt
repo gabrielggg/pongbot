@@ -78,9 +78,9 @@ class AimModelTest {
         assertTrue(back.warnings.isEmpty() && short.warnings.isEmpty())
         assertEquals(0, top.depthTests)
         assertTrue(top.warnings.isEmpty())
-        // Pan follows the straight line from the gun to each spot, from a home pointing down the middle. The videos' balls
-        // went out at p400 but came down 13 to 15° right, so their spots come out at about p485 to p560 until test balls
-        // show whether pan turns further than its gear ratio says
+        // Pan follows the straight line from the gun to each spot, from a home pointing down the middle, with the 144:17
+        // gears (p400 is 10.6°). The first videos' p400 balls looked 13 to 15° right, seen almost edge-on, so their spots
+        // come out at about p485 to p560
         for ((aim, spot) in listOf(top to videoSpot, back to backSpot, short to shortBackSpot)) {
             val direction = Math.toDegrees(atan2(spot.lateral, spot.depth - 0.25))
             assertEquals("pan at $spot", direction * Geometry.panStepsPerDegree(8), aim.panSteps.toDouble(), 1.0)
