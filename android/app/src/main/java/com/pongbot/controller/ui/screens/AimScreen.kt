@@ -74,7 +74,12 @@ fun AimScreen(state: UiState, actions: PongbotActions, padding: PaddingValues) {
         val stepsPerDegree = Geometry.panStepsPerDegree(state.robot.stepMode)
         AxisCard(
             title = "Pan",
-            subtitle = "Left and right. The drill's sides are ±${Geometry.SIDE_STEPS} steps.",
+            subtitle = String.format(
+                Locale.US,
+                "Left and right of home, the table's center line. The drill's sides are ±%d steps (±%.1f°).",
+                Geometry.SIDE_STEPS,
+                Geometry.SIDE_STEPS / stepsPerDegree,
+            ),
             icon = PongIcons.Aim,
             steps = state.robot.panSteps,
             headline = formatDegrees(state.robot.panDegrees),

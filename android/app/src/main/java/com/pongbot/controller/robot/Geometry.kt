@@ -8,9 +8,13 @@ import kotlin.math.sqrt
 /** The robot's mechanics, as set in the firmware's panTiltMount.h. */
 object Geometry {
     const val STEPS_PER_REV = 200.0
+    /** 144/17 teeth, as counted on pongbot: p400 turns pan 10.6° at 1/8 step. */
     const val PAN_GEAR_RATIO = 144.0 / 17.0
-    /** Measured on pongbot: t400 turns the gun 37°, from its rest (53° up from straight down) to level, at 1/8 step. */
-    const val TILT_GEAR_RATIO = 400.0 * 360.0 / (37.0 * 1600.0)
+    /**
+     * 64/21 teeth, the original pan/tilt head's: 400 steps turn the gun 29.5° at 1/8 step. On pongbot the gun rests 30°
+     * below level (measured), so t406 makes it level.
+     */
+    const val TILT_GEAR_RATIO = 64.0 / 21.0
     const val SIDE_STEPS = 400
 
     const val TURRET_DIAMETER_MM = 185.0

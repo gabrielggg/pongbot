@@ -157,7 +157,7 @@ class ReplyParserTest {
     fun statusReportSaysWhetherTheRobotIsCalibrated() {
         for ((line, calibrated) in listOf("Calibrated: 0" to false, "Calibrated: 1" to true)) {
             val parser = ReplyParser()
-            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.7.0", "-------").mapNotNull { parser.parse(it) }
+            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.7.1", "-------").mapNotNull { parser.parse(it) }
             val status = (events.single() as RobotEvent.StatusReport).status
             assertEquals(calibrated, status.calibrated)
             assertEquals(false, status.driversEnabled)
@@ -288,8 +288,8 @@ class GeometryTest {
         assertEquals(1609.4, Geometry.stopMs(2.0, 390.6), 0.01)
         assertEquals(0.0, Geometry.stopMs(0.3, 390.6), 0.0)
         assertEquals(37.647, Geometry.panStepsPerDegree(8), 0.001)
-        // Measured: t400 turns the gun 37°
-        assertEquals(400 / 37.0, Geometry.tiltStepsPerDegree(8), 1e-9)
+        // 64/21 tilt gears: t400 turns the gun 29.5°
+        assertEquals(400 / 29.53, Geometry.tiltStepsPerDegree(8), 0.01)
         assertEquals(0.172, Geometry.turretTurnsPerSecond(100.0), 0.001)
     }
 }
