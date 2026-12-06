@@ -101,7 +101,7 @@ static unsigned long ball_switch_released_since = 0;
 //Ball feeding
 #define MAX_FEED_PAUSE_MS 30000L
 #define MAX_PROGRAM_SECONDS_PER_BALL 60.0
-#define PAN_SIDE_STEPS 400L //Pan positions of the side program: left = -400, center = 0, right = +400 pan steps from home
+#define PAN_SIDE_STEPS 400L //Pan positions of the side program: left = -400, center = 0 (home, on the table's center line), right = +400 pan steps from home. At 1/8 step 400 steps are 10.6 degrees, so left is -10.6 and right +10.6
 #define PAN_AFTER_BALL_DELAY_MS 250 //Wait after the last ball of a step before pan and tilt move to the next step
 #define WHEEL_SPIN_UP_MS 1000 //Wait after a shot changes the wheel speeds, before its first ball
 #define MAX_PROGRAM_STEPS 16
