@@ -12,7 +12,6 @@ import com.pongbot.controller.model.Landing
 import com.pongbot.controller.model.PresetStore
 import com.pongbot.controller.model.ShotPreset
 import com.pongbot.controller.model.ShotStyle
-import com.pongbot.controller.model.SpinChoice
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.Target
@@ -253,9 +252,8 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         // New targets take the picked target's ball, or else the last one chosen
-        val picked = current.selected
-        val style = if (picked != null) picked.style else current.newTargetStyle
-        val target = Target(current.targets.nextId(), place(point, current.snapToGrid), picked?.spin ?: current.newTargetSpin, style = style)
+        val style = current.selected?.style ?: current.newTargetStyle
+        val target = Target(current.targets.nextId(), place(point, current.snapToGrid), style)
         updateTargets { it.copy(targets = it.targets + target) }
         _state.update { it.copy(selectedTarget = target.id) }
     }
@@ -267,24 +265,10 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         updateTargets(save = finished) { program -> program.update(id) { it.copy(point = placed) } }
     }
 
-    /** A shot picked by hand: the target leaves its training style, and new targets follow. */
-    override fun setTargetSpin(id: Long, spin: ShotPreset) {
-        val choice = SpinChoice.of(spin)
-        updateTargets { program -> program.update(id) { it.copy(spin = choice, style = null) } }
-        _state.update { it.copy(newTargetSpin = choice, newTargetStyle = null) }
-    }
-
-    /** A training style: the wheels and height come from the target's spot. New targets follow. */
+    /** A training ball: the wheels and height come from the target's spot. New targets follow. */
     override fun setTargetStyle(id: Long, style: ShotStyle) {
         updateTargets { program -> program.update(id) { it.copy(style = style) } }
         _state.update { it.copy(newTargetStyle = style) }
-    }
-
-    /** Manual: the target keeps the wheels its style gave it and stops following its spot. */
-    override fun setTargetManual(id: Long) {
-        val target = _state.value.targets.target(id) ?: return
-        updateTargets { program -> program.update(id) { it.copy(style = null) } }
-        _state.update { it.copy(newTargetSpin = target.spin, newTargetStyle = null) }
     }
 
     override fun setTargetBalls(id: Long, balls: Int) =
@@ -462,6 +446,12 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
     )
 
     override fun setHomeAtCenter(atCenter: Boolean) = saveCalibration(_state.value.calibration.copy(homeAtCenter = atCenter))
+
+    /** Every robot setting back to pongbot's. The test balls stay. */
+    override fun usePongbotRobot() {
+        saveCalibration(_state.value.calibration.withPongbotRobot())
+        message("Robot settings back to pongbot's")
+    }
 
     override fun setGunHeight(metres: Double) = saveCalibration(
         _state.value.calibration.copy(gunHeight = ((metres * 100).roundToInt() / 100.0).coerceIn(MIN_GUN_HEIGHT, MAX_GUN_HEIGHT)),

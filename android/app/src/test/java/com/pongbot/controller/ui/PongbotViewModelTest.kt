@@ -1,6 +1,7 @@
 package com.pongbot.controller.ui
 
 import android.app.Application
+import android.content.Context
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,7 +13,6 @@ import com.pongbot.controller.model.SpinKind
 import com.pongbot.controller.model.Table
 import com.pongbot.controller.model.TablePoint
 import com.pongbot.controller.model.PresetStore
-import com.pongbot.controller.model.SpinChoice
 import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetProgram
 import com.pongbot.controller.robot.Wheel
@@ -69,7 +69,8 @@ class PongbotViewModelTest {
         assertEquals(TablePoint(Table.MIN_TARGET_DEPTH, 0.3), state.selected!!.point)
         // A program saved with a target in the band, before it was off limits, comes back with it at the edge
         val app = ApplicationProvider.getApplicationContext<Application>()
-        PresetStore(app).saveTargets(TargetProgram(listOf(Target(1, TablePoint(1.45, -0.2), SpinChoice("Topspin", 750, 0, 500)))))
+        val topspin = ShotStyle(SpinKind.TOPSPIN, Level.INTERMEDIATE)
+        PresetStore(app).saveTargets(TargetProgram(listOf(Target(1, TablePoint(1.45, -0.2), topspin))))
         assertEquals(TablePoint(Table.MIN_TARGET_DEPTH, -0.2), PongbotViewModel(app).state.value.targets.targets.single().point)
     }
 
@@ -240,6 +241,48 @@ class PongbotViewModelTest {
     }
 
     @Test
+    fun usePongbotsValuesPutsTheRobotSettingsBack() {
+        assertTrue(state.calibration.robotIsPongbot)
+        vm.setBehindEndLine(0.0)
+        vm.setGunHeight(0.30)
+        vm.setLevelTilt(410)
+        vm.setRestAngle(58.0)
+        vm.setGunLateral(0.10)
+        vm.setHomeAtCenter(false)
+        assertFalse(state.calibration.robotIsPongbot)
+        vm.usePongbotRobot()
+        assertTrue(state.calibration.robotIsPongbot)
+        assertEquals(-0.25, state.calibration.behindEndLine, 0.0)
+        assertEquals(406, state.calibration.tilt.levelSteps)
+        // Saved, so they stay after a restart
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        assertTrue(PongbotViewModel(app).state.value.calibration.robotIsPongbot)
+    }
+
+    @Test
+    fun targetsSavedWithAShotPickedByHandBecomeTrainingBalls() {
+        // Before 2.5 a target could fire a shot picked by hand: it comes back as an intermediate training ball with the
+        // same spin, and a target that already had a training ball keeps it
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val saved = """{"seconds":2.0,"targets":[
+            {"id":1,"depth":2.4,"lateral":0.3,"balls":2,"spin":{"name":"No spin","top":600,"bottom":600}},
+            {"id":2,"depth":2.2,"lateral":-0.3,"balls":1,"spin":{"name":"Short backspin","top":0,"bottom":600,"tilt":500}},
+            {"id":3,"depth":2.6,"lateral":0.0,"balls":1,"spin":{"name":"Advanced topspin","top":1150,"bottom":0},
+             "style":{"kind":"TOPSPIN","level":"ADVANCED"}}]}"""
+        app.getSharedPreferences("pongbot", Context.MODE_PRIVATE).edit().putString("targets", saved).commit()
+        val targets = PongbotViewModel(app).state.value.targets.targets
+        assertEquals(
+            listOf(ShotStyle(SpinKind.NONE, Level.INTERMEDIATE), ShotStyle(SpinKind.BACKSPIN, Level.INTERMEDIATE), ShotStyle(SpinKind.TOPSPIN, Level.ADVANCED)),
+            targets.map { it.style },
+        )
+        assertEquals(2, targets.first().balls)
+        // ... with the wheels worked out for their spot
+        assertEquals("Intermediate no spin", targets.first().spin.name)
+        assertEquals(targets.first().spin.top, targets.first().spin.bottom)
+        assertEquals(0, targets[1].spin.top)
+    }
+
+    @Test
     fun trainingTargetsTakeTheWheelsTheirSpotNeeds() {
         vm.clearTargets()
         vm.setSnapToGrid(false)
@@ -263,13 +306,14 @@ class PongbotViewModelTest {
         // The shots sent use those wheels
         val shots = state.shotCommands()
         assertEquals(state.targets.targets.map { it.spin.bottom }, shots.map { it.bottom })
-        // Manual keeps the wheels and stops following the spot
-        val manualId = state.selectedTarget!!
-        val wheels = state.selected!!.spin
-        vm.setTargetManual(manualId)
-        vm.moveTarget(manualId, TablePoint(1.8, -0.4), finished = true)
-        assertEquals(null, state.selected!!.style)
-        assertEquals(wheels, state.selected!!.spin)
+        // No spin: both wheels at the same speed, worked out for the spot too
+        val noSpinId = state.selectedTarget!!
+        vm.setTargetStyle(noSpinId, ShotStyle(SpinKind.NONE, Level.INTERMEDIATE))
+        val none = state.selected!!.spin
+        assertEquals(none.top, none.bottom)
+        vm.moveTarget(noSpinId, TablePoint(2.6, -0.4), finished = true)
+        assertTrue(state.selected!!.spin.top > none.top)
+        assertEquals(state.selected!!.spin.top, state.selected!!.spin.bottom)
         // Styles come back after a restart
         val app = ApplicationProvider.getApplicationContext<Application>()
         val again = PongbotViewModel(app).state.value
@@ -285,16 +329,17 @@ class PongbotViewModelTest {
         vm.setSnapToGrid(false)
         vm.addTarget(TablePoint(2.0, 0.12))
         assertEquals(TablePoint(2.0, 0.12), state.selected!!.point)
-        val backspin = state.shotPresets.first { it.name == "Backspin" }
-        vm.setTargetSpin(state.selectedTarget!!, backspin)
+        val backspin = ShotStyle(SpinKind.BACKSPIN, Level.BEGINNER)
+        vm.setTargetStyle(state.selectedTarget!!, backspin)
         vm.setTargetBalls(state.selectedTarget!!, 3)
         vm.reorderTarget(state.selectedTarget!!, -1)
-        assertEquals("Backspin", state.targets.targets.first().spin.name)
+        assertEquals(backspin, state.targets.targets.first().style)
+        assertEquals("Beginner backspin", state.targets.targets.first().spin.name)
         assertEquals(3, state.targets.targets.first().balls)
-        // New targets take the last spin chosen
+        // New targets take the last ball chosen
         vm.selectTarget(null)
         vm.addTarget(TablePoint(2.4, 0.5))
-        assertEquals("Backspin", state.selected!!.spin.name)
+        assertEquals(backspin, state.selected!!.style)
         vm.deleteTarget(id)
         assertEquals(2, state.targets.targets.size)
         repeat(20) { vm.addTarget(TablePoint(2.3, 0.0)) }

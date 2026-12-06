@@ -1,6 +1,6 @@
 # pongbot
 
-Arduino Nano firmware for pongbot. It drives:
+Arduino Nano firmware for pongbot, in the [`arduino`](arduino) folder. It drives:
 
 - a **pan/tilt head** on two stepper motors,
 - a **ball turret** on a third stepper motor (the board's "slider" output). For each ball it turns until a **ball switch** reports the ball fired, then stops for a while,
@@ -21,7 +21,6 @@ You control it with short text commands over serial at 9600 baud, through USB or
 - [Settings saved in EEPROM](#settings-saved-in-eeprom)
 - [Settings in the code](#settings-in-the-code)
 - [How the code works](#how-the-code-works)
-- [Test sketches](#test-sketches)
 
 ## Android app
 
@@ -53,12 +52,7 @@ The DC motors are driven from PCA9685 channels at 1 kHz:
 
 ## Building and uploading
 
-1. Put these three files in a folder named `pan_tilt_mount_nano_code_pcb`:
-   - `pan_tilt_mount_nano_code_pcb.ino`
-   - `panTiltMount.h`
-   - `panTiltMount.cpp`
-
-   Keep `dcmotorspwm.ino` and `noreverseandspintest.ino` out of that folder. The Arduino IDE compiles every `.ino` file in a folder together, so the build would fail.
+1. Open `arduino/pan_tilt_mount_nano_code_pcb/pan_tilt_mount_nano_code_pcb.ino` in the Arduino IDE. That folder holds the whole firmware: the sketch, `panTiltMount.h` and `panTiltMount.cpp`. Keep the folder's name: the Arduino IDE only opens a sketch from a folder named after it.
 2. Install the libraries:
    - **AccelStepper** by Mike McCauley, from the Library Manager.
    - **Adafruit PWM Servo Driver Library**, from the Library Manager. Accept its dependency, Adafruit BusIO.
@@ -461,12 +455,13 @@ In `panTiltMount.cpp`:
 
 ## How the code works
 
+The firmware is in [`arduino/pan_tilt_mount_nano_code_pcb`](arduino/pan_tilt_mount_nano_code_pcb):
+
 | File | Contents |
 |---|---|
 | `pan_tilt_mount_nano_code_pcb.ino` | Arduino entry point: `setup()` calls `initPanTilt()` and `loop()` calls `mainLoop()` |
 | `panTiltMount.h` | Pin map, step modes, mechanical constants and command letters |
 | `panTiltMount.cpp` | Everything else |
-| `dcmotorspwm.ino`, `noreverseandspintest.ino` | Separate DC motor test programs (see [Test sketches](#test-sketches)) |
 
 The main loop never waits. On each pass it reads any serial bytes that have arrived, sends step pulses to the motors that currently own the step-mode pins (the turret, or pan and tilt), re-arms the ball switch if it has been released, updates the feeding, restarts a wheel that has finished braking, and drops a kick-started wheel to its speed.
 
@@ -557,13 +552,6 @@ The functions in `panTiltMount.cpp`, by section:
 - `defaultsFingerprint()`: a hash of `DEFAULT_SETTINGS`, saved with the settings so a change of defaults can be detected.
 - `settingsAreValid(s)` and `isValidSpeed(speed)`: sanity checks for loaded and received values.
 - `debugReport()`, `printFeedingStatus()` and `printSettings(s)`: the `R` report.
-
-## Test sketches
-
-These are separate programs for testing DC motors 1 and 2 on the PCA9685. Each one needs its own folder with the same name as the file, for example `dcmotorspwm/dcmotorspwm.ino`. Uploading one replaces the pongbot firmware until you upload the firmware again.
-
-- `dcmotorspwm.ino`: runs both motors together at four speeds (PWM 3000, 3350, 3700 and 4095). At each speed it runs 5 s forwards and then 5 s backwards, braking for 0.5 s before each change of direction.
-- `noreverseandspintest.ino`: keeps motor 1 at full speed and steps motor 2 through 75 %, 50 % and 25 %, 5 s each, repeating.
 
 ## Credits
 

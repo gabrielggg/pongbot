@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-2.4-debug.apk`](apk/pongbot-2.4-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/tilt-179651307417020/android/apk/pongbot-2.4-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-2.5-debug.apk`](apk/pongbot-2.5-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/nospin-17965239917188/android/apk/pongbot-2.5-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -56,7 +56,7 @@ A program of up to 16 targets anywhere on the player's half, except the 30 cm pa
 
 - **Where the balls go:** tap the table to add a target, tap a target to pick it, and drag it to move it. With **Grid** on, targets snap to nine spots: short, mid and long, by left, center and right. Turn it off to put a target anywhere. The color is the spin: orange topspin, blue backspin, grey none.
 - **No targets by the net:** the first 30 cm past the net is shaded, with a red line at its edge. No target goes there: a tap in it adds nothing, a target dragged into it stops at the line, and a program saved with a target there brings it back on the line. The robot's slowest ball can't come down that short anyway (22 to 26 cm past the net at the very shortest), and it wouldn't be a realistic ball.
-- **The picked target:** its ball, **Topspin** or **Backspin** at a level (**Beginner**, **Intermediate**, **Advanced**; see [Training balls](#training-balls)), or **Manual**; the balls in a row (1 to 9); and its place in the order. It shows the wheels, pan and tilt the robot will use for that spot, and warns about spots it can't reach. New targets take the picked target's ball, or the last one chosen; the first is intermediate topspin.
+- **The picked target:** its ball, **Topspin**, **Backspin** or **No spin**, at a level (**Beginner**, **Intermediate**, **Advanced**; see [Training balls](#training-balls)); the balls in a row (1 to 9); and its place in the order. It shows the wheels, pan and tilt the robot will use for that spot, and warns about spots it can't reach. New targets take the picked target's ball, or the last one chosen; the first is intermediate topspin.
 - **Order:** the targets in firing order. Each change of spin between two targets costs about a second while the wheels speed up.
 - **Rhythm:** seconds per ball, as for zones.
 - **Aim:** what the app has learned from test balls (see below).
@@ -65,10 +65,10 @@ A program of up to 16 targets anywhere on the player's half, except the 30 cm pa
 
 #### Training balls
 
-Training sessions are built from training balls, not wheel settings. For each target pick **Topspin** or **Backspin** and a level. The app works out everything else for the target's spot: the top wheel, the bottom wheel, the tilt and the pan. There is no fixed short or long setting: every length gets its own wheels, so a ball a little shorter or longer than another is a little slower or faster. Move the target and the wheels follow.
+Training sessions are built from training balls, not wheel settings. For each target pick **Topspin**, **Backspin** or **No spin**, and a level. The app works out everything else for the target's spot: the top wheel, the bottom wheel, the tilt and the pan. There is no fixed short or long setting: every length gets its own wheels, so a ball a little shorter or longer than another is a little slower or faster. Move the target and the wheels follow.
 
-- **One wheel per ball.** About 500 is the least that starts a wheel turning by itself, so a training ball never asks a wheel for less: each wheel is off or at 500 or more. With both wheels at 500 a ball already flies at about 6 m/s with almost no spin, so a slow ball can't mix them: every training ball turns one wheel only, the top one for topspin and the bottom one for backspin.
-- **The level** sets the arc. Lower arcs need faster balls, so at any length advanced balls are the fastest and beginner balls the slowest and highest. The spin comes from that one wheel, so the slower it turns, the less the ball spins: mid-table, a beginner topspin's wheel turns about a quarter slower than an advanced one's, and a beginner backspin's about 15 % slower.
+- **One wheel for spin, both for no spin.** About 500 is the least that starts a wheel turning by itself, so a training ball never asks a wheel for less: each wheel is off or at 500 or more. With both wheels at 500 a ball already flies at about 6.3 m/s with no spin, so a slow ball can't mix them: a topspin ball turns the top wheel only, and a backspin ball the bottom wheel only. A **no-spin** ball turns both at the same speed, so it's never slower than that 6.3 m/s.
+- **The level** sets the arc. Lower arcs need faster balls, so at any length advanced balls are the fastest and beginner balls the slowest and highest. Spin comes from that one wheel, so the slower it turns, the less the ball spins: mid-table, a beginner topspin's wheel turns about a quarter slower than an advanced one's, and a beginner backspin's about 15 % slower.
 
   | Ball | Wheel | Launched |
   |---|---|---|
@@ -78,6 +78,9 @@ Training sessions are built from training balls, not wheel settings. For each ta
   | Beginner backspin | bottom wheel only | 14° up |
   | Intermediate backspin | bottom wheel only | 9° up |
   | Advanced backspin | bottom wheel only | 6° up |
+  | Beginner no spin | both wheels alike | 14° up |
+  | Intermediate no spin | both wheels alike | 8° up |
+  | Advanced no spin | both wheels alike | 5° up |
 
 - **The wheels for a length** come from the ball speed the spot needs at that arc (the flight model), turned into wheel speeds with what the tested shots taught about wheels and speed. Some examples on the center line, before any test balls:
 
@@ -89,14 +92,19 @@ Training sessions are built from training balls, not wheel settings. For each ta
   | Beginner backspin | `B0 b500 t555` | `B0 b575 t599` | `B0 b660 t592` |
   | Intermediate backspin | `B0 b520 t525` | `B0 b630 t529` | `B0 b720 t530` |
   | Advanced backspin | `B0 b550 t488` | `B0 b675 t488` | `B0 b775 t488` |
+  | Beginner no spin | `B500 b500 t405` | `B500 b500 t504` | `B500 b500 t592` |
+  | Intermediate no spin | `B500 b500 t405` | `B500 b500 t504` | `B575 b575 t514` |
+  | Advanced no spin | `B500 b500 t405` | `B535 b535 t474` | `B635 b635 t474` |
 
   Intermediate backspin 1.96 m out comes to `B0 b570`, launched 9° up. The tested short backspin that bounced there, `B0 b600 t500`, flew a little flatter, 6.9° up.
 
-- **Close to the net** a ball can only go so slow: its wheel at 500, about 4.4 m/s. A spot too short for the arc gets that slowest ball, launched just high enough to come down there (higher than their arc for intermediate and advanced balls, which would hit the net). Topspin reaches down to about 1.61 m from the robot's end line, 24 cm past the net, and backspin to about 1.65 m, 28 cm past it, so every training ball reaches the edge of the band by the net, 1.67 m out, where targets stop. A shot picked by hand that can't come down that short gets a second, amber band down to where it can, and a warning. If test balls show the wheels are weaker than thought, the slowest ball stays at 4 m/s, with its wheel above 500.
-- **The fastest** training ball is 11 m/s (about 1250 on one wheel), well under the 2048 limit. Every one stays below `t700`, the highest tilt: the highest any of them needs is about `t600`, for beginner balls and for the slowest balls just past the band by the net.
+  A no-spin ball can't fly slower than both wheels at 500. So short of about 2.07 m out for advanced balls, 2.26 m for intermediate and 2.63 m for beginner ones, every level is that same slowest ball, launched lower to come down on the spot. Further out each level keeps its arc.
+
+- **Close to the net** a ball can only go so slow: its wheel at 500, about 4.4 m/s. A spot too short for the arc gets that slowest ball, launched just high enough to come down there (higher than their arc for intermediate and advanced balls, which would hit the net). Topspin reaches down to about 1.61 m from the robot's end line, 24 cm past the net, and backspin to about 1.65 m, 28 cm past it, so every topspin and backspin ball reaches the edge of the band by the net, 1.67 m out, where targets stop. No spin, never slower than 6.3 m/s, reaches down to about 1.77 m, 40 cm past the net: for a no-spin target the table shades the 10 cm in between amber, and a target there gets a warning saying how far out its ball can come down. If test balls show the wheels are weaker than thought, the slowest ball stays at 4 m/s, with its wheel above 500.
+- **The fastest** training ball is 11 m/s (about 1250 on one wheel, or 875 on both for no spin), well under the 2048 limit. Every one stays below `t700`, the highest tilt: the highest any of them needs is about `t600`, for beginner balls and for the slowest balls just past the band by the net.
 - **Starting the wheels:** from standstill the robot starts a wheel asked for 650 or less at 800 for 0.2 s, then drops it to its speed (firmware 3.6.4). That fits in the second it already waits for the wheels before a shot's first ball, so a ball at 500 doesn't wait any longer.
 - **Test balls with any wheels teach all of them.** Each marked test ball tells the app how fast its wheels really sent the ball, and the wheel speeds are fitted to all of them together with the three tested shots. So one test ball changes the wheels of every training ball, at every length.
-- **Manual** keeps a target's wheels as they are and lets you pick one of your shots instead (Topspin, Long topspin, Backspin, Short backspin, No spin and the ones you saved in the Spin tab). That's the place to play with wheel values; the Spin tab is the other.
+- **Every target is a training ball.** There's no manual shot for a target any more. Targets saved by an older version with a shot picked by hand come back as intermediate training balls with the same spin. To try wheel values of your own, use the Spin tab; your saved shots also set the wheels for a Zones drill.
 
 #### How the robot aims at a target
 
@@ -122,6 +130,7 @@ Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that
   - **Gun across the table:** from the center line as the player sees it: 0 on pongbot, whose gun sits on the center line. The gun isn't centered on the robot's body, so the body sits a little to one side. If you move the robot, set where the gun is: pan aims from there. Saves from before 1.5 that still have the old default, 38 cm right, move to the center line.
   - **Pan's home points at:** the middle of the far end (pongbot's `p0`), or straight ahead. With the gun on the center line both are the same.
   - **Gun behind the end line:** where the ball leaves the gun: −25 cm on pongbot, meaning 25 cm over the table.
+  - **Use pongbot's values:** if any of these differ from pongbot's, the card lists them under the settings, each with pongbot's value, and this button puts them all back in one tap. An early version of the app started the gun at 10 cm behind the end line and couldn't go below 0, so a phone that kept that setting shows it here.
   - Test balls are kept in steps, so changing these keeps them. Only the flight model's starting guess changes.
 
 #### Zones

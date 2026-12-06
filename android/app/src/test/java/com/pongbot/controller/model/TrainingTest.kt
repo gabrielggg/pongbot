@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 
 /** Training balls: topspin or backspin at a level, with the wheels and height worked out for every spot. */
 class TrainingTest {
@@ -13,23 +14,61 @@ class TrainingTest {
 
     private fun shot(style: ShotStyle, depth: Double, lateral: Double = 0.0) = model.styleShot(style, TablePoint(depth, lateral))!!
 
+    /** Topspin and backspin, which turn one wheel. */
+    private val spinning = styles.filter { it.kind != SpinKind.NONE }
+
     @Test
-    fun sixStylesWithTheirSpinAndArc() {
-        assertEquals(6, styles.size)
+    fun nineStylesWithTheirSpinAndArc() {
+        assertEquals(9, styles.size)
         for (style in styles) {
             val s = shot(style, 2.2)
-            // One wheel each: the top one for topspin, the bottom one for backspin
-            if (style.kind == SpinKind.TOPSPIN) assertTrue("$style top wheel only", s.top > 0 && s.bottom == 0) else assertTrue("$style bottom wheel only", s.bottom > 0 && s.top == 0)
+            when (style.kind) {
+                // One wheel each for spin: the top one for topspin, the bottom one for backspin
+                SpinKind.TOPSPIN -> assertTrue("$style top wheel only", s.top > 0 && s.bottom == 0)
+                SpinKind.BACKSPIN -> assertTrue("$style bottom wheel only", s.bottom > 0 && s.top == 0)
+                // No spin: both wheels at the same speed
+                SpinKind.NONE -> assertTrue("$style both wheels alike: B${s.top} b${s.bottom}", s.top > 0 && s.top == s.bottom)
+            }
             assertEquals(style.spinRatio, AimModel.spinRatio(s.top, s.bottom), 1e-9)
-            // Mid-table every style keeps its own arc
-            assertEquals(style.launchDeg, s.launchDeg, 0.01)
+            // Mid-table every spinning style keeps its own arc
+            if (style.kind != SpinKind.NONE) assertEquals(style.launchDeg, s.launchDeg, 0.01)
         }
         assertEquals("Beginner topspin", styles.first().name)
+        assertEquals("Advanced no spin", styles.last().name)
+    }
+
+    @Test
+    fun noSpinBallsTurnBothWheelsAtFiveHundredOrMore() {
+        // Both wheels at 500, the least that starts them, already fire a ball at about 6.3 m/s
+        assertEquals(6.3, model.wheelSpeed()!!.minSpeed(0.0), 0.1)
+        for (level in Level.entries) {
+            val style = ShotStyle(SpinKind.NONE, level)
+            // That slowest ball, launched about level, comes down about 1.77 m out, 40 cm past the net: the first 10 cm
+            // past the band by the net are out of its reach
+            assertEquals(1.77, model.styleShortestDepth(style)!!, 0.02)
+            assertFalse(shot(style, Table.MIN_TARGET_DEPTH).reachable)
+            val short = shot(style, 1.8)
+            assertTrue(short.reachable)
+            assertEquals(Commands.START_PWM, short.top)
+            assertEquals(Commands.START_PWM, short.bottom)
+            assertTrue("${short.launchDeg}", short.launchDeg < style.launchDeg)
+        }
+        // Further out the intermediate and advanced balls keep their arc and go faster the further they fly
+        for (level in listOf(Level.INTERMEDIATE, Level.ADVANCED)) {
+            val style = ShotStyle(SpinKind.NONE, level)
+            val shots = listOf(2.35, 2.5, 2.69).map { shot(style, it) }
+            assertTrue("$style ${shots.map { it.launchDeg }}", shots.all { abs(it.launchDeg - style.launchDeg) < 0.01 })
+            assertTrue("$style ${shots.map { it.top }}", shots.zipWithNext().all { (a, b) -> b.speed > a.speed + 0.1 && b.top > a.top })
+        }
+        // ... the advanced ball fastest and lowest
+        val beginner = shot(ShotStyle(SpinKind.NONE, Level.BEGINNER), 2.6)
+        val advanced = shot(ShotStyle(SpinKind.NONE, Level.ADVANCED), 2.6)
+        assertTrue(beginner.speed < advanced.speed && beginner.launchDeg > advanced.launchDeg)
     }
 
     @Test
     fun everyLengthGetsItsOwnWheels() {
-        for (style in styles) {
+        for (style in spinning) {
             // From 1.9 m: shorter, the high-arc beginner backspin is already the slowest ball (its wheel at 500)
             val depths = listOf(1.9, 2.05, 2.2, 2.35, 2.5, 2.69)
             val speeds = depths.map { shot(style, it).speed }
@@ -73,7 +112,11 @@ class TrainingTest {
                 for (depth in listOf(1.45, 1.6, 1.7, 1.8, 2.0, 2.3, Table.MAX_TARGET_DEPTH)) {
                     for (lateral in listOf(-0.7, 0.0, 0.7)) {
                         val s = m.styleShot(style, TablePoint(depth, lateral))!!
-                        assertTrue("$style at $depth, $lateral: B${s.top} b${s.bottom}", s.top == 0 || s.bottom == 0)
+                        if (style.kind == SpinKind.NONE) {
+                            assertEquals("$style at $depth, $lateral", s.top, s.bottom)
+                        } else {
+                            assertTrue("$style at $depth, $lateral: B${s.top} b${s.bottom}", s.top == 0 || s.bottom == 0)
+                        }
                         assertTrue("$style at $depth, $lateral: B${s.top} b${s.bottom}", maxOf(s.top, s.bottom) >= Commands.START_PWM)
                     }
                 }
@@ -97,6 +140,11 @@ class TrainingTest {
         for (style in styles) {
             for (point in listOf(TablePoint(Table.MIN_TARGET_DEPTH, 0.0), TablePoint(1.85, -0.3), TablePoint(2.3, 0.4), TablePoint(2.6, 0.0))) {
                 val s = model.styleShot(style, point)!!
+                // No spin can't come down as short as the band's edge (see noSpinBallsTurnBothWheelsAtFiveHundredOrMore)
+                if (!s.reachable) {
+                    assertTrue("$style at $point", style.kind == SpinKind.NONE && point.depth < 1.77)
+                    continue
+                }
                 val aim = model.aim(point, s.choice, 8)
                 // The wheels are rounded to steps of 5, which moves the angle a little: half a degree is a centimetre or two
                 // on the table, most just past the net, where a slow ball goes only a few cm further per degree
@@ -116,8 +164,8 @@ class TrainingTest {
         assertEquals(4.4, short.speed, 0.1)
         assertTrue("lifted: ${short.launchDeg}", short.launchDeg > style.launchDeg)
         assertTrue(short.reachable)
-        // Every style comes down about 24 to 28 cm past the net at the shortest; closer to the net is out of reach
-        for (s in styles) {
+        // Every spinning style comes down about 24 to 28 cm past the net at the shortest; closer to the net is out of reach
+        for (s in spinning) {
             val shortest = model.styleShortestDepth(s)!!
             assertTrue("$s shortest $shortest", shortest in 1.57..1.66)
             val tooShort = model.styleShot(s, TablePoint(1.50, 0.0))!!
@@ -131,8 +179,9 @@ class TrainingTest {
         // No target goes closer than 30 cm past the net
         assertEquals(Table.NET + 0.30, Table.MIN_TARGET_DEPTH, 1e-9)
         assertEquals(Table.MIN_TARGET_DEPTH, Table.clampTarget(TablePoint(1.40, 0.0)).depth, 1e-9)
-        // ... and every training ball comes down that short, so every spot a target can take is in reach of all of them
-        for (style in styles) {
+        // ... and every topspin and backspin ball comes down that short, so every spot a target can take is in reach of
+        // all of them. No spin can't: it's never slower than both wheels at 500 (see noSpinBallsTurnBothWheels...)
+        for (style in spinning) {
             assertTrue("$style", model.styleShortestDepth(style)!! < Table.MIN_TARGET_DEPTH)
             for (lateral in listOf(-0.7, 0.0, 0.7)) {
                 val point = TablePoint(Table.MIN_TARGET_DEPTH, lateral)
@@ -191,12 +240,13 @@ class TrainingTest {
     @Test
     fun restyledTargetsFollowTheirSpot() {
         val style = ShotStyle(SpinKind.BACKSPIN, Level.INTERMEDIATE)
-        val near = Target(1, TablePoint(1.8, 0.0), SpinChoice("x", 0, 0, null), style = style).restyled(model)
+        val near = Target(1, TablePoint(1.8, 0.0), style).restyled(model)
         val far = near.copy(point = TablePoint(2.6, 0.0)).restyled(model)
         assertEquals(shot(style, 1.8).choice, near.spin)
         assertTrue(far.spin.bottom > near.spin.bottom)
-        // A manual target keeps its shot
-        val manual = Target(2, TablePoint(2.6, 0.0), SpinChoice("Mine", 640, 0, 500))
-        assertEquals(manual, manual.restyled(model))
+        // A no-spin target turns both wheels alike wherever it is
+        val none = Target(2, TablePoint(2.6, 0.0), ShotStyle(SpinKind.NONE, Level.INTERMEDIATE)).restyled(model)
+        assertEquals(none.spin.top, none.spin.bottom)
+        assertTrue(none.spin.top > Commands.START_PWM)
     }
 }

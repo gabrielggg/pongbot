@@ -189,19 +189,22 @@ class PresetStore(context: Context) {
         val array = o.getJSONArray("targets")
         val targets = (0 until array.length()).map { i ->
             val t = array.getJSONObject(i)
-            val spin = t.getJSONObject("spin")
+            val spinJson = t.getJSONObject("spin")
+            val spin = SpinChoice(
+                spinJson.getString("name"),
+                spinJson.getInt("top"),
+                spinJson.getInt("bottom"),
+                if (spinJson.has("tilt")) spinJson.getInt("tilt") else null,
+            )
             Target(
                 id = t.getLong("id"),
                 // Saved before the band by the net was off limits, a target there moves to its edge
                 point = Table.clampTarget(TablePoint(t.getDouble("depth"), t.getDouble("lateral"))),
-                spin = SpinChoice(
-                    spin.getString("name"),
-                    spin.getInt("top"),
-                    spin.getInt("bottom"),
-                    if (spin.has("tilt")) spin.getInt("tilt") else null,
-                ),
+                // Saved before targets were all training balls, a shot picked by hand becomes an intermediate training
+                // ball with the same spin
+                style = t.optJSONObject("style")?.let { readStyle(it) } ?: ShotStyle(spin.kind, Level.INTERMEDIATE),
                 balls = t.getInt("balls").coerceIn(1, Target.MAX_BALLS),
-                style = t.optJSONObject("style")?.let { readStyle(it) },
+                spin = spin,
             )
         }
         return TargetProgram(targets.take(TargetProgram.MAX_TARGETS), o.getDouble("seconds"))
@@ -219,7 +222,7 @@ class PresetStore(context: Context) {
                     .put("lateral", t.point.lateral)
                     .put("balls", t.balls)
                     .put("spin", spin)
-                    .apply { t.style?.let { put("style", JSONObject().put("kind", it.kind.name).put("level", it.level.name)) } },
+                    .put("style", JSONObject().put("kind", t.style.kind.name).put("level", t.style.level.name)),
             )
         }
         return JSONObject().put("seconds", program.secondsPerBall).put("targets", array)

@@ -100,11 +100,16 @@ data class SpinChoice(val name: String, val top: Int, val bottom: Int, val tilt:
 data class Wheels(val top: Int, val bottom: Int)
 
 /**
- * One spot in a program: where, with which spin, and how many balls in a row. With a training [style] the wheels in
- * [spin] are the ones the style needs at this spot, worked out again whenever the spot or the aim changes
- * ([restyled]); without one, [spin] is a shot picked by hand.
+ * One spot in a program: where, which training ball, and how many balls in a row. [spin] holds the wheels the
+ * [style] needs at this spot, worked out again whenever the spot or the aim changes ([restyled]).
  */
-data class Target(val id: Long, val point: TablePoint, val spin: SpinChoice, val balls: Int = 1, val style: ShotStyle? = null) {
+data class Target(
+    val id: Long,
+    val point: TablePoint,
+    val style: ShotStyle,
+    val balls: Int = 1,
+    val spin: SpinChoice = SpinChoice(style.name, 0, 0, null),
+) {
     init {
         require(balls in 1..MAX_BALLS) { "1 to 9 balls" }
     }
@@ -149,7 +154,7 @@ object BuiltInTargets {
 
     private fun program(seconds: Double, vararg spots: Triple<TablePoint, ShotStyle, Int>) = TargetProgram(
         spots.mapIndexed { i, (point, style, balls) ->
-            Target(i + 1L, point, SpinChoice(style.name, 0, 0, null), balls, style).restyled(model)
+            Target(i + 1L, point, style, balls).restyled(model)
         },
         seconds,
     )
