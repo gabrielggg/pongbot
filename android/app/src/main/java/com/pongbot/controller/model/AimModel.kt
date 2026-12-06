@@ -108,6 +108,15 @@ data class Calibration(
 
     fun plus(test: TestBall) = copy(tests = (tests + test).takeLast(MAX_TESTS))
 
+    /**
+     * Pongbot's robot settings, keeping the test balls: gun level at t406 with the rest angle from the gear ratio, the
+     * gun 34 cm above the table on the center line, 25 cm in from the end line, and pan's home at the far end's middle.
+     */
+    fun withPongbotRobot(): Calibration = Calibration(tests = tests)
+
+    /** The robot settings are pongbot's ([withPongbotRobot]). */
+    val robotIsPongbot: Boolean get() = this == withPongbotRobot()
+
     companion object {
         /**
          * Pongbot sits on the table at its end: the gun's mouth is about 25 cm over the table, on the center line. The gun

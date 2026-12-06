@@ -23,9 +23,7 @@ interface PongbotActions {
     fun addTarget(point: TablePoint) {}
     fun selectTarget(id: Long?) {}
     fun moveTarget(id: Long, point: TablePoint, finished: Boolean) {}
-    fun setTargetSpin(id: Long, spin: ShotPreset) {}
     fun setTargetStyle(id: Long, style: ShotStyle) {}
-    fun setTargetManual(id: Long) {}
     fun setTargetBalls(id: Long, balls: Int) {}
     fun reorderTarget(id: Long, delta: Int) {}
     fun deleteTarget(id: Long) {}
@@ -48,6 +46,7 @@ interface PongbotActions {
     fun undoLastTest() {}
     fun resetCalibration() {}
     fun setBehindEndLine(metres: Double) {}
+    fun usePongbotRobot() {}
     fun setGunHeight(metres: Double) {}
     fun setGunLateral(metres: Double) {}
 

@@ -145,10 +145,8 @@ data class UiState(
     val targets: TargetProgram = BuiltInTargets.programs.first().program,
     val selectedTarget: Long? = null,
     val snapToGrid: Boolean = true,
-    /** The spin new targets get when they're manual: the last shot picked. */
-    val newTargetSpin: SpinChoice = SpinChoice.of(BuiltInPresets.shots.first()),
-    /** The training style new targets get: the last one chosen. Null: new targets are manual, with [newTargetSpin]. */
-    val newTargetStyle: ShotStyle? = DEFAULT_STYLE,
+    /** The training ball new targets get: the last one chosen. */
+    val newTargetStyle: ShotStyle = DEFAULT_STYLE,
     val targetPresets: List<TargetPreset> = BuiltInTargets.programs,
     val calibration: Calibration = Calibration(),
     val upload: UploadState? = null,
@@ -187,9 +185,9 @@ data class UiState(
 
     val selected: Target? get() = targets.target(selectedTarget)
 
-    /** The wheels a target fires with: for a training style, worked out for its spot with [model] right now. */
+    /** The wheels a target fires with: what its training ball needs at its spot, worked out with [model] right now. */
     fun spinFor(target: Target, model: AimModel = aimModel): SpinChoice =
-        target.style?.let { model.styleShot(it, target.point)?.choice } ?: target.spin
+        model.styleShot(target.style, target.point)?.choice ?: target.spin
 
     /** The shots the targets on screen turn into, with the current aim and step mode. */
     fun shotCommands(model: AimModel = aimModel): List<ShotCommand> = targets.targets.map { target ->

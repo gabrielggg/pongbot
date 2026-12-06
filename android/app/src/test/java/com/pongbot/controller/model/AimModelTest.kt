@@ -35,8 +35,14 @@ class TableTest {
     fun spinChangesCountTheWayRound() {
         val top = SpinChoice("Topspin", 750, 0, 500)
         val back = SpinChoice("Backspin", 500, 600, 450)
+        val topStyle = ShotStyle(SpinKind.TOPSPIN, Level.INTERMEDIATE)
+        val backStyle = ShotStyle(SpinKind.BACKSPIN, Level.INTERMEDIATE)
         val program = TargetProgram(
-            listOf(Target(1, TablePoint(2.5, 0.0), top), Target(2, TablePoint(2.5, 0.5), top), Target(3, TablePoint(2.0, 0.0), back)),
+            listOf(
+                Target(1, TablePoint(2.5, 0.0), topStyle, spin = top),
+                Target(2, TablePoint(2.5, 0.5), topStyle, spin = top),
+                Target(3, TablePoint(2.0, 0.0), backStyle, spin = back),
+            ),
         )
         assertEquals(2, program.spinChanges) // top -> back, and back -> top when it starts over
         assertEquals(3, program.ballsPerRound)
@@ -189,6 +195,23 @@ class AimModelTest {
         assertEquals(1.743, model.shortestDepth(topspin, 8)!!, 0.02)
         assertEquals(1.83, model.shortestDepth(backspin, 8)!!, 0.02)
         assertEquals(1.735, model.shortestDepth(shortBackspin, 8)!!, 0.02)
+    }
+
+    @Test
+    fun pongbotsRobotSettingsComeBackWithTheTestBallsKept() {
+        assertTrue(Calibration().robotIsPongbot)
+        val ball = TestBall(Wheels(750, 0), 10.0, 500.0, Landing.Spot(TablePoint(2.0, 0.3)))
+        // The gun right over the end line, as an early version could leave it, and other settings changed by hand
+        val changed = Calibration(behindEndLine = 0.0, gunLateral = 0.1, gunHeight = 0.30, homeAtCenter = false, tilt = TiltGeometry(410, 58.0)).plus(ball)
+        assertFalse(changed.robotIsPongbot)
+        val back = changed.withPongbotRobot()
+        assertTrue(back.robotIsPongbot)
+        assertEquals(Calibration().plus(ball), back)
+        assertEquals(-0.25, back.behindEndLine, 0.0)
+        assertEquals(406, back.tilt.levelSteps)
+        assertEquals(60.0, back.tilt.restAngleShown, 0.05)
+        // Only test balls added: still pongbot's
+        assertTrue(Calibration().plus(ball).robotIsPongbot)
     }
 
     @Test
