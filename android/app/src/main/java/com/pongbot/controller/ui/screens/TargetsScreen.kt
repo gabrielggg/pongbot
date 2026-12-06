@@ -66,6 +66,7 @@ import com.pongbot.controller.model.Target
 import com.pongbot.controller.model.TargetPreset
 import com.pongbot.controller.model.TiltGeometry
 import com.pongbot.controller.model.Wheels
+import com.pongbot.controller.robot.Commands
 import com.pongbot.controller.robot.Geometry
 import com.pongbot.controller.ui.PongbotActions
 import com.pongbot.controller.ui.TestPhase
@@ -439,10 +440,10 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
     val landed = calibration.tests.count { it.landing is Landing.Spot }
     SectionCard(title = "Aim", subtitle = "Gets better with every test ball", icon = PongIcons.Aim) {
         Text(
-            "The robot starts from the shots measured in your videos, in metres from the robot's end line: Topspin (B750 b0) " +
-                "at t500 bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m. " +
-                "Left and right start from home, which points straight down the middle of the table. A flight model of the gun " +
-                "works out the rest. " +
+            "The robot starts from the shots measured in your videos, all fired at p400, in metres from the robot's end line: " +
+                "Topspin (B750 b0) at t500 bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) " +
+                "at t500 1.96 m. Left and right start from home, p0, which points straight down the center line: p400 is 10.6° " +
+                "right and p-400 10.6° left. A flight model of the gun works out the rest. " +
                 "Pick a target, fire a test ball and tap where it landed: each mark corrects the height for that spin, and left " +
                 "and right for all spins.",
             style = MaterialTheme.typography.bodySmall,
@@ -486,11 +487,12 @@ private fun AimCard(state: UiState, actions: PongbotActions) {
         Surface(shape = RoundedCornerShape(16.dp), color = Pong.CardHigh) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 MeasureRow("Gun level at", "Tilt steps from home that make the gun level") {
+                    // The exact setting (t406 on pongbot); − and + go by whole tens and stop at t406 on the way
                     CountStepper(
-                        value = tilt.levelSteps / LEVEL_STEP,
-                        onChange = { actions.setLevelTilt(it * LEVEL_STEP) },
-                        range = 1..(3000 / LEVEL_STEP),
-                        label = { "t${it * LEVEL_STEP}" },
+                        value = tilt.levelSteps,
+                        onChange = { actions.setLevelTilt(TiltGeometry.levelSettingAfter(tilt.levelSteps, up = it > tilt.levelSteps)) },
+                        range = TiltGeometry.MIN_LEVEL_STEPS..Commands.MAX_TILT_EIGHTH_STEPS,
+                        label = { "t$it" },
                     )
                 }
                 HorizontalDivider(color = Pong.CardHighest)
@@ -701,5 +703,4 @@ private fun TargetPresetsCard(state: UiState, actions: PongbotActions) {
 private const val MAX_LANDINGS_SHOWN = 8
 private const val SAME_SPOT_M = 0.08
 private const val BEHIND_STEP_CM = 5
-private const val LEVEL_STEP = 10
 private const val ACROSS_STEP_CM = 2

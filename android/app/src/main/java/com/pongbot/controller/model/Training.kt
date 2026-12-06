@@ -54,7 +54,7 @@ data class ShotStyle(val kind: SpinKind, val level: Level) {
          */
         const val MIN_SPEED = 4.0
 
-        /** The fastest, m/s: about 1240 on one wheel. */
+        /** The fastest, m/s: about 1250 on one wheel. */
         const val MAX_SPEED = 11.0
     }
 }

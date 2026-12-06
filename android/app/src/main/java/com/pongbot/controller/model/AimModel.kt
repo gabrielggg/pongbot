@@ -7,6 +7,7 @@ import kotlin.math.atan2
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.tan
 
 /** Where a test ball ended up. */
 sealed interface Landing {
@@ -57,6 +58,26 @@ data class TiltGeometry(
         const val LEVEL_ANGLE = 90.0
         const val DEFAULT_LEVEL_STEPS = 406
         const val MAX_REST_ANGLE = 85.0
+
+        /** How far the level setting's − and + move it, in steps at 1/8 step. */
+        const val LEVEL_SETTING_STEP = 10
+
+        /** The lowest level setting, in steps at 1/8 step. The highest is the firmware's t700. */
+        const val MIN_LEVEL_STEPS = 10
+
+        /**
+         * Where the level setting goes from [current] with − or +: the next whole [LEVEL_SETTING_STEP] steps, stopping at
+         * pongbot's t406 on the way past, so it can always be set back.
+         */
+        fun levelSettingAfter(current: Int, up: Boolean): Int {
+            val next = if (up) {
+                (current / LEVEL_SETTING_STEP + 1) * LEVEL_SETTING_STEP
+            } else {
+                ((current + LEVEL_SETTING_STEP - 1) / LEVEL_SETTING_STEP - 1) * LEVEL_SETTING_STEP
+            }
+            val passesDefault = if (up) current < DEFAULT_LEVEL_STEPS && next > DEFAULT_LEVEL_STEPS else current > DEFAULT_LEVEL_STEPS && next < DEFAULT_LEVEL_STEPS
+            return if (passesDefault) DEFAULT_LEVEL_STEPS else next
+        }
     }
 }
 
@@ -228,22 +249,24 @@ data class WheelSpeed(val fast: Double, val slow: Double) {
  * Pan points the robot at the spot. Tilt sets how far the ball flies. That distance depends on the wheels, so each
  * pair of wheel speeds gets its own line of distance against tilt:
  *  - It starts at the shots measured from video, as metres from the robot's end line: Topspin (B750 b0) at t500
- *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m.
+ *    bounced 2.03 m out, Backspin (B500 b600) at t450 2.2 m and Short backspin (B0 b600) at t500 1.96 m, all three
+ *    fired at p400, 10.6° right of the center line, so they're taken on that line.
  *  - Any other wheels get a ball speed from their wheel speeds ([wheelSpeed]): fitted to the tested shots, the faster
- *    wheel gives about 0.0089 m/s per unit and the slower one about 0.0038 (B1000 b0 about 8.9 m/s, B600 b600 about
- *    7.6). They start from the tilt that sends that ball mid-table. Wheels too slow for that start from their preset's
+ *    wheel gives about 0.0088 m/s per unit and the slower one about 0.0038 (B1000 b0 about 8.8 m/s, B600 b600 about
+ *    7.5). They start from the tilt that sends that ball mid-table. Wheels too slow for that start from their preset's
  *    tilt (taken to land long), or between the two tested shots nearest in spin.
  *  - The flight model ([Flight]) fills in the rest. From the gun's height (34 cm) and the shot's launch angle (t406
  *    is level, 30° up from the gun's rest, so t500 is 6.9° up and t450 3.2° up), it finds the ball speed that lands
- *    the tested shot there (about 6.7 m/s for the topspin, 7.2 for the backspin, 5.4 for the short backspin), then
+ *    the tested shot there (about 6.5 m/s for the topspin, 7.2 for the backspin, 5.3 for the short backspin), then
  *    how far that ball flies at every other angle: about 5 to 6 cm further per degree of tilt (13.5 steps) for the
- *    topspin and the short backspin, 8 cm for the backspin. The net stops balls aimed shorter than about 1.75 m from
- *    the robot's end line with the topspin, 1.84 m with the backspin and 1.74 m with the short backspin. Shorter balls
+ *    topspin and the short backspin, 8 cm for the backspin. The net stops balls aimed shorter than about 1.74 m from
+ *    the robot's end line with the topspin, 1.83 m with the backspin and 1.73 m with the short backspin. Shorter balls
  *    need slower wheels.
  *  - If the flight model can't make a shot land at its tested spot, a straight line with a typical slope stands in.
  *  - Every test ball marked on the table pulls the line through what really happened, the nearest ones most.
- *    Test balls also correct pan, for all wheels together. Before any, pan is the plain angle from the gear ratio,
- *    from a home pointing straight down the middle of the table: the gun is centered on the table.
+ *    Test balls also correct pan, for all wheels together. Before any, pan is the plain angle from the gear ratio
+ *    (p400 is 10.6° right, p-400 10.6° left), from a home pointing straight down the center line: the gun is centered
+ *    on the table.
  */
 class AimModel(private val calibration: Calibration) {
     private val panFit: PanFit by lazy { fitPan() }
@@ -620,16 +643,28 @@ class AimModel(private val calibration: Calibration) {
     data class TestedShot(val top: Int, val bottom: Int, val tiltSteps: Int, val landing: TablePoint, val panSteps: Int = 400)
 
     companion object {
+        /**
+         * Where a ball fired at p400 crosses [depth]: 10.6° right of the center line (144:17 pan gears, home straight down
+         * the middle), from the gun 25 cm over the table. The videos saw the player's half almost edge-on and put the
+         * tested shots' bounces 39 to 47 cm right of center; balls fired at p400 and p-400 later came down about 11°
+         * either side of the center line, so the videos' depths stand but the bounces are on this line.
+         */
+        private fun onP400Line(depth: Double): TablePoint {
+            val gunDepth = -Calibration.DEFAULT_BEHIND_END_LINE
+            val p400Deg = Geometry.SIDE_STEPS / Geometry.panStepsPerDegree(8)
+            return TablePoint(depth, (depth - gunDepth) * tan(Math.toRadians(p400Deg)))
+        }
+
         val TESTED = listOf(
-            // Measured from video: B750 b0 at t500 (6.9° up), pan toward the robot's side, bounced 2.03 m from the robot's
-            // end line, 66 cm past the net, 29 cm in from the side line, about 10 frames (0.33 s) after leaving the gun
-            TestedShot(750, 0, 500, TablePoint(2.03, 0.47)),
-            // Measured from video: B500 b600 at t450 (p400), seven balls bounced 2.0 to 2.3 m from the robot's end line:
-            // 2.2 m, 83 cm past the net, 30 cm in from the side line
-            TestedShot(500, 600, 450, TablePoint(2.20, 0.46)),
-            // Measured from video: B0 b600 at t500 (p400), three balls bounced 1.93 to 1.97 m from the robot's end line:
-            // 1.96 m, 59 cm past the net
-            TestedShot(0, 600, 500, TablePoint(1.96, 0.39)),
+            // Measured from video: B750 b0 at t500 (6.9° up) and p400, bounced 2.03 m from the robot's end line, 66 cm past
+            // the net (33 cm right of center), about 10 frames (0.33 s) after leaving the gun
+            TestedShot(750, 0, 500, onP400Line(2.03)),
+            // Measured from video: B500 b600 at t450 and p400, seven balls bounced 2.0 to 2.3 m from the robot's end line:
+            // 2.2 m, 83 cm past the net (37 cm right of center)
+            TestedShot(500, 600, 450, onP400Line(2.20)),
+            // Measured from video: B0 b600 at t500 and p400, three balls bounced 1.93 to 1.97 m from the robot's end line:
+            // 1.96 m, 59 cm past the net (32 cm right of center)
+            TestedShot(0, 600, 500, onP400Line(1.96)),
         )
 
         /** Without the flight model: shorter than this, a fast ball tilted down may not clear the net. */

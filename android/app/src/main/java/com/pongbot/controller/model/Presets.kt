@@ -61,8 +61,8 @@ object BuiltInPresets {
 
     /**
      * Topspin, Backspin (a long ball) and Short backspin are the settings tested on the robot. Long topspin isn't:
-     * like any untested wheels, the app works out its ball speed from the wheels (about 8.9 m/s for B1000 b0), which
-     * reaches the far end at about t491. Test balls tell the app how it really flies.
+     * like any untested wheels, the app works out its ball speed from the wheels (about 8.8 m/s for B1000 b0), which
+     * reaches the far end at about t495. Test balls tell the app how it really flies.
      */
     val shots = listOf(
         ShotPreset("Topspin", top = 750, bottom = 0, tilt = 500, builtIn = true, tested = true),

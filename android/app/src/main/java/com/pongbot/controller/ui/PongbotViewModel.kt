@@ -444,7 +444,7 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
 
     override fun setLevelTilt(steps: Int) {
         val calibration = _state.value.calibration
-        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(levelSteps = steps.coerceIn(MIN_LEVEL_TILT, Commands.MAX_TILT_EIGHTH_STEPS))))
+        saveCalibration(calibration.copy(tilt = calibration.tilt.copy(levelSteps = steps.coerceIn(TiltGeometry.MIN_LEVEL_STEPS, Commands.MAX_TILT_EIGHTH_STEPS))))
     }
 
     override fun setRestAngle(degrees: Double?) {
@@ -893,6 +893,5 @@ class PongbotViewModel(application: Application) : AndroidViewModel(application)
         const val MIN_BEHIND_END_LINE = -0.5
         const val MIN_GUN_HEIGHT = 0.10
         const val MAX_GUN_HEIGHT = 0.80
-        const val MIN_LEVEL_TILT = 10
     }
 }
