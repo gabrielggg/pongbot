@@ -357,7 +357,7 @@ Ball switch: released
 Ball switch presses: 0
 Top motor: 0
 Bottom motor: 0
-Version: 3.9.3
+Version: 3.9.4
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -381,7 +381,7 @@ For each ball, the turret:
 
 1. stays stopped for its stop time, worked out from the time per ball, with the ball in position pressing the switch,
 2. turns at its set speed: that ball moves on and is fired, and the gap behind it passes the switch, releasing it for a moment,
-3. when the next ball presses the switch, however far that is, turns on about 5 mm more and stops: 2 more full steps of 2.9 mm, so the ball ends up 6 to 9 mm past the point where the switch closed, not at its edge, where it could slip back. At the turret's default speed those 2 steps take about 60 ms.
+3. when the next ball presses the switch, however far that is, makes one more full step and stops. The turret moves in full steps of 2.9 mm and finishes the step the switch closed in, so the ball ends up 2.9 to 5.8 mm past the point where the switch closed, not at its edge, where it could slip back. At the turret's default speed that step takes about 30 ms.
 
 The stop time starts when the turret stops. The turning time it's worked out from is measured up to that moment, extra steps included, so the balls still come out at the time per ball you set.
 
@@ -438,7 +438,7 @@ In `panTiltMount.h`:
 | `SLIDER_GEAR_RATIO` | 1.0 | Motor turns per turret turn (1.0 means the motor drives the turret directly) |
 | `BALL_ADVANCE_MM` | 40 | Gap between balls at the turret's rim, used to calculate the turning time before any is measured |
 | `BALL_SEARCH_AHEAD_MM` | 100 | While the turret looks for a ball, how far ahead its target is kept, on top of its stopping distance, so it never slows down before the switch is pressed. The turret has no limit on how far it turns |
-| `BALL_PAST_SWITCH_MM` | 5 | After the next ball presses the switch, how far the turret turns on before it stops, in whole steps (2 of 2.9 mm), so the ball isn't left at the switch's edge |
+| `BALL_PAST_SWITCH_STEPS` | 1 | After the next ball presses the switch, how many more full steps (2.9 mm each) the turret makes before it stops: the ball ends 2.9 to 5.8 mm past where the switch closed, not at its edge |
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
 | `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step), as in the original firmware |
@@ -522,7 +522,7 @@ The functions in `panTiltMount.cpp`, by section:
 - `startProgram()`: starts the loaded program from its first step.
 - `aimAtStep(index, now)`: moves pan to a step, and for a shot also tilt and the wheel speeds, setting how long the wheels need to spin up.
 - `stopFeeding()`: stops all feeding (`x0`, `p0`, `g0`, `n` or a manual pan move).
-- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until the next ball presses the switch (pausing while a manual pan or tilt move goes first), turn on `BALL_PAST_SWITCH_MM` and stop, and in a program aim at the next step when a step is done.
+- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until the next ball presses the switch (pausing while a manual pan or tilt move goes first), make `BALL_PAST_SWITCH_STEPS` more steps and stop, and in a program aim at the next step when a step is done.
 - `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current step and moves on to the next step.
 - `nominalBallMoveMs()`: calculated turning time for one ball, using the same speed-up as AccelStepper.
 - `programStopMs()`: stop time = time per ball − average turning time, or 0 if the turret can't keep up.

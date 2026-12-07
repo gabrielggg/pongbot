@@ -122,7 +122,7 @@ enum FeedMode {
 enum FeedState {
     FEED_WAITING, //Turret stopped until feed_next_search_ms
     FEED_SEARCHING, //Turret turning until the ball switch reports a ball
-    FEED_SETTLING, //The ball has pressed the switch: the turret turns on BALL_PAST_SWITCH_MM, then stops
+    FEED_SETTLING, //The ball has pressed the switch: the turret makes BALL_PAST_SWITCH_STEPS more steps, then stops
     FEED_STEP_DELAY, //Program: waiting PAN_AFTER_BALL_DELAY_MS before aiming at the next step
     FEED_STEP_MOVING //Program: pan (and tilt) moving to the next step
 };
@@ -555,8 +555,8 @@ static void stopTurret(void){
 /* The turret only starts turning while pan and tilt are still. It turns until a ball presses the switch, however far that is: with the turret empty it */
 /* keeps turning until feeding is stopped. A manual pan or tilt move while it turns pauses it until pan and tilt are still, then it carries on.           */
 /* While the turret is stopped the ball in position keeps the switch pressed, and the switch doesn't count. When it turns, it turns until the gap      */
-/* behind that ball has passed the switch and the next ball presses it (see "Ball switch"), then on BALL_PAST_SWITCH_MM, so that ball isn't left at   */
-/* the switch's edge. The stop time starts when the turret stops, and the turning time it's worked out from includes that last bit.                   */
+/* behind that ball has passed the switch and the next ball presses it (see "Ball switch"), then BALL_PAST_SWITCH_STEPS more steps, so that ball     */
+/* isn't left at the switch's edge. The stop time starts when the turret stops, and the turning time it's worked out from includes those steps.      */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 static long sidePanSteps(uint8_t side){
@@ -818,8 +818,8 @@ static void updateFeeding(unsigned long now){
         }
         break;
         case FEED_SETTLING:{
-            //Whole steps past the one the switch closed in. The turning time measured in ballFired() includes them, so the stop after it keeps the rate.
-            if(stepper_slider.currentPosition() - feed_pressed_at_step >= lround(sliderMillimetresToSteps(BALL_PAST_SWITCH_MM))){
+            //Full steps past the one the switch closed in. The turning time measured in ballFired() includes them, so the stop after it keeps the rate.
+            if(stepper_slider.currentPosition() - feed_pressed_at_step >= BALL_PAST_SWITCH_STEPS){
                 stopTurret();
                 ballFired(now);
             }
