@@ -73,7 +73,14 @@ class DemoRobotTest {
         assertEquals("Center 1/5. Turret stop: 1609 ms", balls[3])
         assertEquals("Right 3/3. Turret stop: 1609 ms", balls[10])
         assertEquals("Left 1/3. Turret stop: 1609 ms", balls[11])
-        assertEquals("No ball reached the switch: feeding stopped.", lines.last())
+        // The turret is empty after 15 balls: like the firmware from 3.8.0, it keeps turning until the program is stopped
+        assertEquals(balls.last(), lines.last())
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(balls.last(), lines.last())
+        robot.send("p0")
+        runCurrent()
+        assertEquals("Ball program stopped.", lines.last())
         robot.close()
     }
 
@@ -118,7 +125,11 @@ class DemoRobotTest {
             listOf("Shot 1 1/2", "Shot 1 2/2", "Shot 2 1/1", "Shot 3 1/3", "Shot 3 2/3", "Shot 3 3/3", "Shot 1 1/2", "Shot 1 2/2"),
             balls.map { it.substringBefore(". Turret") },
         )
-        assertEquals("No ball reached the switch: feeding stopped.", lines.last())
+        // Empty after 8 balls: the turret keeps turning, and nothing more comes, until g0
+        assertEquals(balls.last(), lines.last())
+        robot.send("g0")
+        runCurrent()
+        assertEquals("Ball program stopped.", lines.last())
         robot.close()
     }
 
@@ -217,7 +228,7 @@ class DemoRobotTest {
         assertEquals(RobotEvent.Rejected("Invalid ball program."), events[2])
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), events[3])
         val status = (events[4] as RobotEvent.StatusReport).status
-        assertEquals("3.7.1", status.firmwareVersion)
+        assertEquals("3.8.0", status.firmwareVersion)
         assertEquals(true, status.calibrated)
         assertEquals(true, status.driversEnabled)
         assertEquals(750, status.topWheel)

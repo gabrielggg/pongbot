@@ -149,7 +149,7 @@ private fun TableCard(state: UiState, actions: PongbotActions) {
     val drill = state.drill
     SectionCard(
         title = "Where the balls go",
-        subtitle = "Tap a zone to add a ball. Repeats until the turret is empty.",
+        subtitle = "Tap a zone to add a ball. Repeats until you press Stop.",
         icon = PongIcons.Table,
     ) {
         TableView(

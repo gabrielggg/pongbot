@@ -157,7 +157,7 @@ class ReplyParserTest {
     fun statusReportSaysWhetherTheRobotIsCalibrated() {
         for ((line, calibrated) in listOf("Calibrated: 0" to false, "Calibrated: 1" to true)) {
             val parser = ReplyParser()
-            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.7.1", "-------").mapNotNull { parser.parse(it) }
+            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.8.0", "-------").mapNotNull { parser.parse(it) }
             val status = (events.single() as RobotEvent.StatusReport).status
             assertEquals(calibrated, status.calibrated)
             assertEquals(false, status.driversEnabled)

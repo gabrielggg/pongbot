@@ -1,6 +1,7 @@
 package com.pongbot.controller.robot
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -13,9 +14,10 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.7.1), including ball programs and shot programs with the firmware's timing, and runs out of
- * balls after [turretCapacity] balls. The turret is "refilled" whenever feeding starts. Like the firmware, it doesn't
- * move until it's calibrated ('h').
+ * firmware (version 3.8.0), including ball programs and shot programs with the firmware's timing. Its turret holds
+ * [turretCapacity] balls and is "refilled" whenever feeding starts. Once it's empty the turret keeps turning, looking
+ * for a ball, until feeding is stopped, as the firmware's does. Like the firmware, it doesn't move until it's
+ * calibrated ('h').
  */
 class DemoRobotLink(
     private val scope: CoroutineScope,
@@ -271,10 +273,7 @@ class DemoRobotLink(
         while (true) {
             val shot = shots[index]
             val turning = Geometry.turningMs(turretSpeed)
-            if (balls == 0) {
-                outOfBalls()
-                return
-            }
+            if (balls == 0) turnUntilStopped()
             delay(turning.toLong())
             balls--
             ballsFired++
@@ -316,10 +315,7 @@ class DemoRobotLink(
         while (true) {
             val current = program ?: return
             val turning = Geometry.turningMs(turretSpeed)
-            if (balls == 0) {
-                outOfBalls()
-                return
-            }
+            if (balls == 0) turnUntilStopped()
             delay(turning.toLong())
             balls--
             ballsFired++
@@ -362,10 +358,7 @@ class DemoRobotLink(
         feedJob = scope.launch {
             while (true) {
                 val turning = Geometry.turningMs(turretSpeed)
-                if (balls == 0) {
-                    outOfBalls()
-                    return@launch
-                }
+                if (balls == 0) turnUntilStopped()
                 delay(turning.toLong())
                 balls--
                 ballsFired++
@@ -375,13 +368,8 @@ class DemoRobotLink(
         }
     }
 
-    private suspend fun outOfBalls() {
-        delay(OUT_OF_BALLS_SEARCH_MS)
-        say("No ball reached the switch: feeding stopped.")
-        feeding = FeedingMode.OFF
-        program = null
-        runningShots = false
-    }
+    /** The turret is empty: like the firmware's, it turns on, looking for a ball, until feeding is stopped. */
+    private suspend fun turnUntilStopped(): Nothing = awaitCancellation()
 
     private fun stopFeeding() {
         feedJob?.cancel()
@@ -471,7 +459,7 @@ class DemoRobotLink(
             "Ball switch: released",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.7.1",
+            "Version: 3.8.0",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",
@@ -507,7 +495,6 @@ class DemoRobotLink(
         const val NOT_CALIBRATED = "Not calibrated: put the robot at home and send h."
         const val PAN_MOVE_MS = 500L
         const val PAN_AFTER_BALL_MS = 250L
-        const val OUT_OF_BALLS_SEARCH_MS = 1200L
         const val WHEEL_SPIN_UP_MS = 1000L
         const val BRAKE_MS = 500L
         val SHOT = Regex("[+-]?\\d{1,9}(,[+-]?\\d{1,9}){4}")
