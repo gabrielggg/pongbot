@@ -228,7 +228,7 @@ class DemoRobotTest {
         assertEquals(RobotEvent.Rejected("Invalid ball program."), events[2])
         assertEquals(RobotEvent.MaxSpeedSet(Axis.TURRET, 150.0), events[3])
         val status = (events[4] as RobotEvent.StatusReport).status
-        assertEquals("3.9.0", status.firmwareVersion)
+        assertEquals("3.9.1", status.firmwareVersion)
         assertEquals(true, status.calibrated)
         assertEquals(true, status.driversEnabled)
         assertEquals(750, status.topWheel)

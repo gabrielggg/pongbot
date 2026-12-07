@@ -217,8 +217,7 @@ class ReplyParserTest {
         assertEquals(391, status.turningMs)
         assertEquals(14, status.ballsFired)
         assertEquals(false, status.switchPressed)
-        // Firmware before 3.9.0 doesn't say how the switch rests or how often it was pressed
-        assertNull(status.switchRestsHigh)
+        // Firmware before 3.9.0 doesn't say how often the switch was pressed
         assertNull(status.switchPresses)
         assertEquals(750, status.topWheel)
         assertEquals(0, status.bottomWheel)
@@ -229,12 +228,11 @@ class ReplyParserTest {
     }
 
     @Test
-    fun theBallSwitchsRestLevelAndPresses() {
+    fun theBallSwitchPresses() {
         val parser = ReplyParser()
-        val lines = listOf("---Status---", "Ball switch: released", "Ball switch rests: LOW", "Ball switch presses: 12", "Version: 3.9.0", "-------")
+        val lines = listOf("---Status---", "Ball switch: released", "Ball switch presses: 12", "Version: 3.9.1", "-------")
         val status = (lines.mapNotNull { parser.parse(it) }.single() as RobotEvent.StatusReport).status
         assertEquals(false, status.switchPressed)
-        assertEquals(false, status.switchRestsHigh)
         assertEquals(12L, status.switchPresses)
     }
 

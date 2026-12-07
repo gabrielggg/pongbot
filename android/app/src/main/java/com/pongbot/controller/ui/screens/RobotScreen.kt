@@ -103,14 +103,7 @@ private fun StatusCard(state: UiState, actions: PongbotActions) {
         )
         status.switchPresses?.let { presses ->
             HorizontalDivider(color = Pong.CardHighest)
-            ValueRow(
-                "Switch presses since power-on",
-                when (status.switchRestsHigh) {
-                    true -> "$presses · rests HIGH"
-                    false -> "$presses · rests LOW"
-                    null -> "$presses"
-                },
-            )
+            ValueRow("Switch presses since power-on", "$presses")
         }
         HorizontalDivider(color = Pong.CardHighest)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -125,7 +125,7 @@ object SampleStates {
         link = LinkState(LinkStatus.CONNECTED, "JDY-31"),
         robot = RobotState(
             status = RobotStatus(
-                firmwareVersion = "3.9.0",
+                firmwareVersion = "3.9.1",
                 driversEnabled = true,
                 calibrated = true,
                 stepMode = 8,
@@ -134,7 +134,6 @@ object SampleStates {
                 turretSpeed = 100.0,
                 feeding = FeedingMode.OFF,
                 switchPressed = false,
-                switchRestsHigh = true,
                 switchPresses = 14,
                 invertPan = false,
                 invertTilt = false,

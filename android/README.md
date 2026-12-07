@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-2.7-debug.apk`](apk/pongbot-2.7-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/switch-179667022131606/android/apk/pongbot-2.7-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-2.8-debug.apk`](apk/pongbot-2.8-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/switchfix-17966783499200/android/apk/pongbot-2.8-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -158,7 +158,7 @@ While a drill runs, the zone being fired at glows, its balls tick off, and each 
 
 ### Robot
 
-- **Status** (`R`): firmware version, ball switch, feeding, wheels. With firmware 3.9.0 it also shows the ball switch's presses since power-on and the level it rests at. The robot's motors pause for about a second while it answers.
+- **Status** (`R`): firmware version, ball switch, feeding, wheels. With firmware 3.9.0 or newer it also shows the ball switch's presses since power-on. The robot's motors pause for about a second while it answers.
 - **Stepper motors** on or off (`e`). Off forgets home: calibrate again before moving the robot.
 - **Turret speed** (`X`), with the turning time per ball and the fastest rate it allows.
 - **Pan and tilt speed** (`s`, `S`), **step mode** (`m`) and **directions** (`i`, `I`, `j`).
@@ -175,7 +175,7 @@ Everything the app sends and the robot answers. Quick buttons send common comman
 - Targets are aimed from home. Tilt's home is the gun resting on its stop, where it is when you switch the robot on; tilt never goes below it. Pan's home points exactly down the table's center line. Test balls learned with one home are wrong for another.
 - If left and right look swapped after a few test balls, the app says so. Turn on **Reverse pan** in the Robot tab and undo those test balls.
 - The turret turns until a ball presses the switch, however far that is (firmware 3.8.0). With the turret empty it keeps turning until you press Stop. Older firmware stopped by itself after about a fifth of a turn without a ball, and the app showed **Out of balls**.
-- Every press of the ball switch counts, however short or long, and the switch can be wired either way: firmware 3.9.0 learns the level it rests at, at power-on and at Calibrate, so nothing should press it then. To check it, press it a few times and tap **Refresh** in the Robot tab: the presses go up by one each, and the Console shows `Ball switch pressed.` for each one while the robot isn't feeding.
+- Every press of the ball switch counts, however short or long (firmware 3.9.1). Wire a microswitch's C to GND and NO to D2. To check it, press it a few times and tap **Refresh** in the Robot tab: the presses go up by one each, and the Console shows `Ball switch pressed.` for each one while the robot isn't feeding.
 - The screen stays on while balls are flying.
 - Your drills, target programs, shots and test balls are kept on the phone.
 
