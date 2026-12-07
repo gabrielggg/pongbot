@@ -51,6 +51,7 @@
 #define SLIDER_GEAR_RATIO 1.0 //Motor turns per turret turn: 1.0 = motor drives the turret directly
 #define BALL_ADVANCE_MM 40.0 //Ball spacing at the turret rim: only used to estimate the turret's move time for the first ball
 #define BALL_SEARCH_AHEAD_MM 100.0 //While the turret searches for a ball its target is kept at least this far ahead, plus its stopping distance, so it never slows down before the switch is pressed
+#define BALL_PAST_SWITCH_MM 5.0 //When the next ball presses the switch the turret turns on this far, in whole steps (2 of 2.9 mm), then stops: the ball isn't left at the switch's edge
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
 #define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 51.7 degrees up from rest, 21.7 above level
@@ -86,7 +87,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.9.2"
+#define VERSION_NUMBER "3.9.3"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

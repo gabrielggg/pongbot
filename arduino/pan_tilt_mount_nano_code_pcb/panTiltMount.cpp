@@ -122,6 +122,7 @@ enum FeedMode {
 enum FeedState {
     FEED_WAITING, //Turret stopped until feed_next_search_ms
     FEED_SEARCHING, //Turret turning until the ball switch reports a ball
+    FEED_SETTLING, //The ball has pressed the switch: the turret turns on BALL_PAST_SWITCH_MM, then stops
     FEED_STEP_DELAY, //Program: waiting PAN_AFTER_BALL_DELAY_MS before aiming at the next step
     FEED_STEP_MOVING //Program: pan (and tilt) moving to the next step
 };
@@ -143,6 +144,7 @@ static unsigned long feed_pause_ms = 500; //'x': turret stop after each ball
 static unsigned long feed_next_search_ms = 0; //When the turret may start turning for the next ball
 static unsigned long feed_search_start_ms = 0;
 static long turret_search_ahead_steps = 0; //How far ahead of the turret its target is kept while it searches, see keepTurretSearching()
+static long feed_pressed_at_step = 0; //Turret position when the ball pressed the switch
 static unsigned long feed_last_ball_ms = 0;
 static float feed_move_ms = 0; //Average time the turret turns for one ball, updated after every ball
 static float feed_move_speed = 0; //Turret speed feed_move_ms belongs to
@@ -553,7 +555,8 @@ static void stopTurret(void){
 /* The turret only starts turning while pan and tilt are still. It turns until a ball presses the switch, however far that is: with the turret empty it */
 /* keeps turning until feeding is stopped. A manual pan or tilt move while it turns pauses it until pan and tilt are still, then it carries on.           */
 /* While the turret is stopped the ball in position keeps the switch pressed, and the switch doesn't count. When it turns, it turns until the gap      */
-/* behind that ball has passed the switch and the next ball presses it (see "Ball switch").                                                             */
+/* behind that ball has passed the switch and the next ball presses it (see "Ball switch"), then on BALL_PAST_SWITCH_MM, so that ball isn't left at   */
+/* the switch's edge. The stop time starts when the turret stops, and the turning time it's worked out from includes that last bit.                   */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 static long sidePanSteps(uint8_t side){
@@ -598,7 +601,7 @@ static unsigned int programBallsPerRound(void){
 }
 
 static void stopFeeding(void){
-    if(feed_state == FEED_SEARCHING) stopTurret();
+    if(feed_state == FEED_SEARCHING || feed_state == FEED_SETTLING) stopTurret();
     feed_mode = FEED_OFF;
     feed_state = FEED_WAITING;
     ball_switch_event = false; //Not a press to report as one made while idle
@@ -801,9 +804,9 @@ static void updateFeeding(unsigned long now){
         }
         break;
         case FEED_SEARCHING:{
-            if(takeBallSwitchEvent()){
-                stopTurret();
-                ballFired(now);
+            if(takeBallSwitchEvent()){ //The next ball is on the switch: on a little further, so it isn't left at the switch's edge
+                feed_pressed_at_step = stepper_slider.currentPosition();
+                feed_state = FEED_SETTLING;
             }
             else if(panTiltMoving()){ //A manual pan or tilt move ('x' feeding goes on): pan and tilt need the shared pins, so the turret waits
                 stopTurret();
@@ -811,6 +814,17 @@ static void updateFeeding(unsigned long now){
             }
             else{
                 keepTurretSearching(); //No ball yet: on it turns, until the switch is pressed
+            }
+        }
+        break;
+        case FEED_SETTLING:{
+            //Whole steps past the one the switch closed in. The turning time measured in ballFired() includes them, so the stop after it keeps the rate.
+            if(stepper_slider.currentPosition() - feed_pressed_at_step >= lround(sliderMillimetresToSteps(BALL_PAST_SWITCH_MM))){
+                stopTurret();
+                ballFired(now);
+            }
+            else{
+                keepTurretSearching();
             }
         }
         break;
@@ -1163,7 +1177,7 @@ static void handleSetHome(void){
     stopFeedingAndSay(); //A program running on would send its next shots astray
     stepper_pan.setCurrentPosition(0);
     stepper_tilt.setCurrentPosition(0);
-    if(feed_state != FEED_SEARCHING){
+    if(feed_state != FEED_SEARCHING && feed_state != FEED_SETTLING){
         stepper_slider.setCurrentPosition(0); //Never interrupt the turret while it is turning
     }
     if(!enable_state) toggleSteppersEnabled();
