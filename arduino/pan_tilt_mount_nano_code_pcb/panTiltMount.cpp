@@ -91,16 +91,18 @@ static const float SLIDER_STEPS_PER_MILLIMETRE = (STEPPER_STEPS_PER_REV * SLIDER
 static bool slider_owns_step_mode_pins = false;
 
 //Ball switch
-#define BALL_SWITCH_RELEASE_MS 20 //After a press, the switch must read released this long before the next press counts
-#define BALL_SWITCH_BLIP_US 500 //Shorter readings of "pressed" (electrical noise) don't hold up re-arming after a press
+#define BALL_SWITCH_GAP_US 200 //While the turret turns: read released this long, the gap between two balls in the row has passed the switch
+#define BALL_SWITCH_RELEASE_MS 20 //While it doesn't: the switch must read released this long before its next press counts (contact bounce)
+#define BALL_SWITCH_PRESS_US 200 //A press counts once the switch has read pressed this long: shorter readings are electrical noise
 
-static volatile bool ball_switch_armed = false; //A press now counts as a ball
-static volatile bool ball_switch_event = false; //A ball was reported and hasn't been handled yet
-static bool ball_switch_release_timing = false;
-static unsigned long ball_switch_released_since = 0;
+static bool ball_switch_armed = false; //The switch has read released long enough: its next press counts
+static bool ball_switch_event = false; //A press was counted and hasn't been handled yet
+static bool ball_switch_turning = false; //The turret is turning, looking for the next ball
 static bool ball_switch_reads_pressed = false; //As last read by updateBallSwitch()
-static unsigned long ball_switch_presses = 0; //Presses counted since power-on, for the report
+static bool ball_switch_release_timing = false;
+static unsigned long ball_switch_released_since_us = 0;
 static unsigned long ball_switch_pressed_since_us = 0;
+static unsigned long ball_switch_presses = 0; //Presses counted since power-on, for the report
 
 //Ball feeding
 #define MAX_FEED_PAUSE_MS 30000L
@@ -458,10 +460,13 @@ static void stopDcMotors(void){
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Ball switch                                                                                                                                            */
 /*                                                                                                                                                        */
-/* Every ball that is fired presses the switch once. A press is caught by an interrupt on its first edge, however short it is, and the main loop also  */
-/* counts the switch reading pressed, in case an edge slipped by. After a press nothing else counts until the switch has read released for            */
-/* BALL_SWITCH_RELEASE_MS, so contact bounce or a ball resting on the switch can't count twice; blips of electrical noise shorter than                */
-/* BALL_SWITCH_BLIP_US don't hold that up.                                                                                                            */
+/* The balls sit in a row in the turret. The ball in position keeps the switch pressed while the turret is stopped; when the turret turns, that ball   */
+/* moves on and the gap between it and the next one passes the switch, releasing it for a moment, maybe less than a millisecond: the turret moves in  */
+/* full steps of about 3 mm. Then the next ball presses it, and the turret stops there.                                                             */
+/* The main loop reads the switch on every pass. While the turret turns, reading released for BALL_SWITCH_GAP_US is the gap, and the next press stops */
+/* the turret. While it's stopped the switch doesn't count (the ball rests on it), and every turn starts by waiting for the gap. A press counts once  */
+/* it has read pressed for BALL_SWITCH_PRESS_US; shorter readings are electrical noise, and they don't hold up the release either. When not feeding, */
+/* a press counts after BALL_SWITCH_RELEASE_MS released, so contact bounce doesn't count twice.                                                      */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 //C to GND, NO to D2: a press pulls D2 LOW
@@ -469,44 +474,29 @@ static bool ballSwitchPressed(void){
     return digitalRead(PIN_BALL_SWITCH) == LOW;
 }
 
-//Runs on the first edge of every press, however short: if the switch is armed, that's a ball
-static void ballSwitchInterrupt(void){
-    if(ball_switch_armed){
-        ball_switch_armed = false;
-        ball_switch_event = true;
-    }
-}
-
-//Counts a press the interrupt didn't, and re-arms the switch once it has been released for BALL_SWITCH_RELEASE_MS
-static void updateBallSwitch(unsigned long now){
+//Reads the switch: a press counts if the switch is armed, and the switch arms once it has read released long enough (see above)
+static void updateBallSwitch(void){
     bool pressed = ballSwitchPressed();
     unsigned long nowUs = micros();
-    if(pressed && !ball_switch_reads_pressed) ball_switch_pressed_since_us = nowUs;
-    ball_switch_reads_pressed = pressed;
-    bool held = pressed && nowUs - ball_switch_pressed_since_us >= BALL_SWITCH_BLIP_US; //Pressed for longer than a blip of noise
-
-    if(ball_switch_armed){
-        if(held){ //A press the interrupt missed: it counts now
-            noInterrupts();
+    if(pressed){
+        if(!ball_switch_reads_pressed) ball_switch_pressed_since_us = nowUs;
+        if(nowUs - ball_switch_pressed_since_us >= BALL_SWITCH_PRESS_US){ //Pressed, not a blip of noise
+            ball_switch_release_timing = false;
             if(ball_switch_armed){
                 ball_switch_armed = false;
                 ball_switch_event = true;
             }
-            interrupts();
         }
-        return;
     }
-    if(held){
-        ball_switch_release_timing = false; //Still pressed: wait for the release
+    else{
+        if(!ball_switch_release_timing){
+            ball_switch_release_timing = true;
+            ball_switch_released_since_us = nowUs;
+        }
+        unsigned long releasedUs = nowUs - ball_switch_released_since_us;
+        if(!ball_switch_armed && releasedUs >= (ball_switch_turning ? BALL_SWITCH_GAP_US : BALL_SWITCH_RELEASE_MS * 1000UL)) ball_switch_armed = true;
     }
-    else if(!ball_switch_release_timing){
-        ball_switch_release_timing = true;
-        ball_switch_released_since = now;
-    }
-    else if(now - ball_switch_released_since >= BALL_SWITCH_RELEASE_MS){
-        ball_switch_release_timing = false;
-        ball_switch_armed = true; //From now on a press counts. One already under way is counted on the next pass, by the check above.
-    }
+    ball_switch_reads_pressed = pressed;
 }
 
 static bool takeBallSwitchEvent(void){
@@ -523,6 +513,11 @@ static bool takeBallSwitchEvent(void){
 //Starts turning the turret towards the next ball. It turns until the switch is pressed (see keepTurretSearching()). Fails while pan or tilt are moving.
 static bool startTurretSearch(unsigned long now){
     if(!claimStepModePinsForSlider()) return false;
+    //The ball in position presses the switch: it counts the next ball once the gap behind this one has released it
+    ball_switch_armed = false;
+    ball_switch_event = false;
+    ball_switch_release_timing = false;
+    ball_switch_turning = true;
     //The target stays more than the turret's stopping distance ahead, so it never starts slowing down: twice that distance plus BALL_SEARCH_AHEAD_MM,
     //topped up whenever less than half of it is left
     float maxSpeed = stepper_slider.maxSpeed();
@@ -540,6 +535,7 @@ static void keepTurretSearching(void){
 
 //Stops the turret at once (at its low speed the motor stops within a step) and hands the step-mode pins back to pan/tilt.
 static void stopTurret(void){
+    ball_switch_turning = false;
     stepper_slider.setCurrentPosition(stepper_slider.currentPosition());
     returnStepModePinsToPanTilt();
 }
@@ -556,8 +552,8 @@ static void stopTurret(void){
 /* PAN_AFTER_BALL_DELAY_MS, and changed wheels get WHEEL_SPIN_UP_MS before the next ball.                                                                 */
 /* The turret only starts turning while pan and tilt are still. It turns until a ball presses the switch, however far that is: with the turret empty it */
 /* keeps turning until feeding is stopped. A manual pan or tilt move while it turns pauses it until pan and tilt are still, then it carries on.           */
-/* Every press while feeding is a ball, also one while the turret is stopped. One press is one ball, however long it lasts: a press still held when    */
-/* the turret turns again isn't counted twice. Presses from before feeding started don't count.                                                          */
+/* While the turret is stopped the ball in position keeps the switch pressed, and the switch doesn't count. When it turns, it turns until the gap      */
+/* behind that ball has passed the switch and the next ball presses it (see "Ball switch").                                                             */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 static long sidePanSteps(uint8_t side){
@@ -605,6 +601,7 @@ static void stopFeeding(void){
     if(feed_state == FEED_SEARCHING) stopTurret();
     feed_mode = FEED_OFF;
     feed_state = FEED_WAITING;
+    ball_switch_event = false; //Not a press to report as one made while idle
 }
 
 static void startContinuousFeeding(unsigned long pauseMs){
@@ -780,13 +777,6 @@ static void ballFired(unsigned long now){
 static void updateFeeding(unsigned long now){
     if(feed_mode == FEED_OFF){
         if(takeBallSwitchEvent()) printi(F("Ball switch pressed.\n")); //Not feeding: say so, which helps when checking the switch
-        return;
-    }
-
-    //A press while the turret is stopped is a ball too, counted at once
-    if(feed_state != FEED_SEARCHING && takeBallSwitchEvent()){
-        feed_first_ball = true; //It came without the turret turning: nothing to learn about the turning time
-        ballFired(now);
         return;
     }
 
@@ -1369,8 +1359,7 @@ void initPanTilt(void){
     pinMode(PIN_TILT_HALL, INPUT_PULLUP);
     pinMode(PIN_SHUTTER_TRIGGER, OUTPUT);
     digitalWrite(PIN_SHUTTER_TRIGGER, LOW);
-    pinMode(PIN_BALL_SWITCH, INPUT_PULLUP); //HIGH at rest; the switch pulls it LOW
-    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, FALLING); //The first edge of a press
+    pinMode(PIN_BALL_SWITCH, INPUT_PULLUP); //HIGH at rest; the switch pulls it LOW. Read by the main loop, see "Ball switch".
 
     loadSettings();
 
@@ -1408,7 +1397,7 @@ void mainLoopIteration(void){
         stepper_tilt.run();
     }
 
-    updateBallSwitch(now);
+    updateBallSwitch();
     updateFeeding(now);
     updateDcMotor(bottom_wheel, now);
     updateDcMotor(top_wheel, now);

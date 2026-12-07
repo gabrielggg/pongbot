@@ -20,7 +20,7 @@
 #define PIN_DIRECTION_TILT 5
 #define PIN_STEP_PAN 4
 #define PIN_DIRECTION_PAN 3
-#define PIN_BALL_SWITCH 2 //Limit switch pressed by each ball that is fired. Must be D2 or D3 (interrupt pins); D3 is taken.
+#define PIN_BALL_SWITCH 2 //Limit switch pressed by the ball in position: each ball keeps it pressed until the turret moves it on
 //Wiring: the microswitch's C (COM) to GND, NO to D2, NC left free. D2's internal pull-up holds it HIGH at rest, and a press pulls it LOW.
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
@@ -86,7 +86,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.9.1"
+#define VERSION_NUMBER "3.9.2"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

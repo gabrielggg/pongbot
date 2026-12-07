@@ -40,10 +40,10 @@ The [`android`](android) folder has an app that controls the robot over Bluetoot
 
 The stepper drivers are A4988s and the motors are 200 steps per turn (1.8° per step). The board's other Hall sensor pins and its camera shutter pin aren't used.
 
-**Ball switch.** Each ball that is fired must press the switch once. Wire it to D2. D2 is the slider Hall sensor input on the original board, and the switch has to be on it: the firmware catches presses with an interrupt, and D2 is the Nano's only free interrupt pin.
+**Ball switch.** The balls sit in a row in the turret, and the ball in position presses the switch: it keeps it pressed while the turret is stopped, until the turret moves it on and the next ball takes its place. Wire the switch to D2, the slider Hall sensor input on the original board.
 
 - **Wiring:** the switch is a microswitch with three terminals, C, NO and NC, like the SV-166-1C25 roller lever switch from the AR3 arm. Wire C to GND and NO to D2, and leave NC free. This is the only wiring the firmware supports. D2 has its internal pull-up on, so it reads HIGH at rest and LOW while the switch is pressed.
-- **Every press counts**, however short or long (see [How feeding works](#how-feeding-works)).
+- **Between two balls** the switch is released only for a moment, as the gap between them passes it: the firmware catches that even if it lasts a fraction of a millisecond (see [How feeding works](#how-feeding-works)).
 - **Checking it:** while the robot isn't feeding, each press prints `Ball switch pressed.`. `R` shows whether the switch reads `pressed` or `released` right now, and the presses counted since power-on.
 - **Noise:** run the switch wires away from the motor wires and twist them together. Electrical noise on a long switch wire can hide a press or look like one.
 
@@ -357,7 +357,7 @@ Ball switch: released
 Ball switch presses: 0
 Top motor: 0
 Bottom motor: 0
-Version: 3.9.1
+Version: 3.9.2
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -379,16 +379,18 @@ A byte with the value 4 followed by 6 more bytes is the speed packet from the or
 
 For each ball, the turret:
 
-1. waits until its stop time is over and pan and tilt are still,
-2. turns at its set speed until the ball switch is pressed (the ball has been fired), however far that is,
-3. stops at once.
+1. stays stopped for its stop time, worked out from the time per ball, with the ball in position pressing the switch,
+2. turns at its set speed: that ball moves on and is fired, and the gap behind it passes the switch, releasing it for a moment,
+3. stops at once when the next ball presses the switch, however far that is.
 
-Every press of the switch while feeding is a ball:
+How the switch is read:
 
-- The press is caught the moment it starts, by an interrupt, so even a very short one counts. The main loop also counts the switch reading pressed, in case an edge slipped by.
-- A press while the turret is stopped (between balls, or while pan, tilt or the wheels get ready) counts too, at once, and the stop time starts again from it.
-- One press is one ball, however long it lasts: a press still held when the turret turns again isn't counted twice. After a press the switch must read released for 20 ms before the next press counts, so contact bounce or a ball resting on the switch can't count twice. Blips of electrical noise shorter than 0.5 ms don't hold that up.
-- Presses from before feeding started don't count. While the robot isn't feeding, each press prints `Ball switch pressed.`, to help check the switch.
+- The main loop reads it on every pass, every few hundredths of a millisecond.
+- While the turret turns, the switch reading released for 0.2 ms is the gap between two balls. The turret moves in full steps of about 3 mm, so a narrow gap passes the switch in a fraction of a millisecond, and 0.2 ms catches it. The next press after the gap stops the turret.
+- Every turn starts by waiting for that gap, since the ball in position still presses the switch. So one ball is one stop, and the turret can't stop on the ball it's moving on.
+- While the turret is stopped the switch doesn't count: the ball rests on it, and vibration making it chatter isn't a ball.
+- A press counts once the switch has read pressed for 0.2 ms. Shorter readings are electrical noise: they don't count and don't hold up the gap.
+- While the robot isn't feeding, each press prints `Ball switch pressed.` (after 20 ms released, so contact bounce doesn't count twice), to help check the switch.
 
 In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position. A shot program works the same way, and also moves tilt and changes the wheel speeds between shots.
 
@@ -429,7 +431,7 @@ In `panTiltMount.h`:
 
 | Constant | Default | Meaning |
 |---|---|---|
-| `PIN_BALL_SWITCH` | 2 | Ball switch pin. Must be an interrupt pin (D2 or D3) |
+| `PIN_BALL_SWITCH` | 2 | Ball switch pin: C to GND, NO to D2 |
 | `SLIDER_WHEEL_DIAMETER_MM` | 185 | Turret diameter in mm |
 | `SLIDER_GEAR_RATIO` | 1.0 | Motor turns per turret turn (1.0 means the motor drives the turret directly) |
 | `BALL_ADVANCE_MM` | 40 | Gap between balls at the turret's rim, used to calculate the turning time before any is measured |
@@ -455,8 +457,9 @@ In `panTiltMount.cpp`:
 | `MAX_SHOT_POSITION` | 3000 | Largest pan position a shot can ask for, in steps from home |
 | `TILT_MAX_EIGHTH_STEPS` | 700 | Highest tilt, in steps from home at 1/8 step (scaled for other step modes): 21.7° above level on pongbot |
 | `DC_MOTOR_MAX_PWM` | 2048 | Highest wheel speed, half the PCA9685's 4095: stronger makes the robot vibrate too much |
-| `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
-| `BALL_SWITCH_BLIP_US` | 500 | Readings of pressed shorter than this are taken as electrical noise: they don't hold up re-arming after a press |
+| `BALL_SWITCH_GAP_US` | 200 | While the turret turns: how long the switch must read released to be the gap between two balls, after which the next press stops the turret |
+| `BALL_SWITCH_RELEASE_MS` | 20 | While the robot isn't feeding: how long the switch must read released before its next press counts |
+| `BALL_SWITCH_PRESS_US` | 200 | How long the switch must read pressed for a press to count; shorter readings are electrical noise |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
 | `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program or shot program |
 | `SERIAL_COMMAND_IDLE_MS` | 50 | A command without a line ending ends once nothing more has arrived for this long |
@@ -482,7 +485,7 @@ The functions in `panTiltMount.cpp`, by section:
 
 **Setup and main loop**
 
-- `initPanTilt()`: starts serial, sets up the pins and the ball switch interrupt, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, leaves the stepper drivers off until calibrated, starts the PCA9685, turns the DC motors off and says the robot needs calibrating.
+- `initPanTilt()`: starts serial, sets up the pins, loads the settings, sets the pins to the pan/tilt step mode, applies speeds, accelerations and directions, leaves the stepper drivers off until calibrated, starts the PCA9685, turns the DC motors off and says the robot needs calibrating.
 - `mainLoop()`: runs `mainLoopIteration()` forever.
 - `mainLoopIteration()`: one pass of the main loop, as described above.
 
@@ -498,14 +501,13 @@ The functions in `panTiltMount.cpp`, by section:
 
 **Ball switch**
 
-- `ballSwitchInterrupt()`: runs on the first edge of every press, however short. If the switch is armed, it records a ball and disarms the switch.
-- `updateBallSwitch(now)`: counts a press the interrupt didn't, once the switch has read pressed for longer than a blip, and re-arms the switch once it has read released for 20 ms, so contact bounce or a ball resting on the switch can't count twice.
+- `updateBallSwitch()`: reads the switch on every pass of the main loop. A press counts once it has read pressed for 0.2 ms, if the switch has read released long enough since the last one: 0.2 ms while the turret turns (the gap between two balls), 20 ms otherwise.
 - `takeBallSwitchEvent()`: true once for each ball the switch reported.
 - `ballSwitchPressed()`: reads the switch.
 
 **Turret**
 
-- `startTurretSearch(now)`: takes the step-mode pins and starts turning. Refuses while pan or tilt are moving.
+- `startTurretSearch(now)`: takes the step-mode pins and starts turning. The switch then waits for the gap behind the ball in position before a press counts. Refuses while pan or tilt are moving.
 - `keepTurretSearching()`: keeps the turret's target ahead of it while it looks for a ball, so it turns on at its speed until the switch is pressed.
 - `stopTurret()`: stops the turret at once and gives the pins back to pan and tilt.
 
@@ -517,7 +519,7 @@ The functions in `panTiltMount.cpp`, by section:
 - `startProgram()`: starts the loaded program from its first step.
 - `aimAtStep(index, now)`: moves pan to a step, and for a shot also tilt and the wheel speeds, setting how long the wheels need to spin up.
 - `stopFeeding()`: stops all feeding (`x0`, `p0`, `g0`, `n` or a manual pan move).
-- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until a ball is fired (pausing while a manual pan or tilt move goes first), count a press while the turret is stopped as a ball at once, and in a program aim at the next step when a step is done.
+- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until the next ball presses the switch (pausing while a manual pan or tilt move goes first), and in a program aim at the next step when a step is done.
 - `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current step and moves on to the next step.
 - `nominalBallMoveMs()`: calculated turning time for one ball, using the same speed-up as AccelStepper.
 - `programStopMs()`: stop time = time per ball − average turning time, or 0 if the turret can't keep up.
