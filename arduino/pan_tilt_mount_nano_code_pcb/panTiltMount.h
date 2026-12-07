@@ -21,8 +21,7 @@
 #define PIN_STEP_PAN 4
 #define PIN_DIRECTION_PAN 3
 #define PIN_BALL_SWITCH 2 //Limit switch pressed by each ball that is fired. Must be D2 or D3 (interrupt pins); D3 is taken.
-//D2 has its internal pull-up on. The level the switch rests at is learned at power-on and at each calibration ('h'), and a press is the other level,
-//so a normally open switch to GND (rests HIGH), a normally closed one (rests LOW) and sensor modules that drive D2 either way all work.
+//Wiring: the microswitch's C (COM) to GND, NO to D2, NC left free. D2's internal pull-up holds it HIGH at rest, and a press pulls it LOW.
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Step modes                                                                                                                                           */
@@ -87,7 +86,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.9.0"
+#define VERSION_NUMBER "3.9.1"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
