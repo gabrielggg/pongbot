@@ -40,7 +40,13 @@ The [`android`](android) folder has an app that controls the robot over Bluetoot
 
 The stepper drivers are A4988s and the motors are 200 steps per turn (1.8° per step). The board's other Hall sensor pins and its camera shutter pin aren't used.
 
-**Ball switch.** Each ball that is fired must press the switch once. Wire a normally open switch between D2 and GND: the firmware turns on D2's internal pull-up, so D2 reads LOW while the switch is pressed. D2 is the slider Hall sensor input on the original board. If you use a sensor module that outputs HIGH when pressed, set `BALL_SWITCH_ACTIVE_LOW` to 0 in `panTiltMount.h`. The switch has to be on D2: the firmware catches presses with an interrupt, and D2 is the Nano's only free interrupt pin. Every press counts, however short or long (see [How feeding works](#how-feeding-works)). Run the switch wires away from the motor wires: electrical noise on a long switch wire can look like a press. `R` shows whether the switch reads `pressed` or `released` right now: it should read `released` when nothing touches it. If it reads `pressed` at rest, it's wired as normally closed.
+**Ball switch.** Each ball that is fired must press the switch once. Wire it to D2. D2 is the slider Hall sensor input on the original board, and the switch has to be on it: the firmware catches presses with an interrupt, and D2 is the Nano's only free interrupt pin.
+
+- **Any wiring works.** D2 has its internal pull-up on, and the firmware learns which level the switch rests at, at power-on and at each calibration (`h`). A press is the other level. So a normally open switch between D2 and GND (rests HIGH, reads LOW when pressed), a normally closed one (rests LOW), and sensor or endstop modules that drive D2 either way all work, with nothing to set.
+- **Nothing may press the switch at power-on or at `h`**, while it's learned. If its rest level is LOW, the robot says `Ball switch rests LOW: a press reads HIGH.`
+- **Every press counts**, however short or long (see [How feeding works](#how-feeding-works)).
+- **Checking it:** while the robot isn't feeding, each press prints `Ball switch pressed.`. `R` shows whether the switch reads `pressed` or `released` right now, the level it rests at, and the presses counted since power-on.
+- **Noise:** run the switch wires away from the motor wires. Electrical noise on a long switch wire can look like a press: if the turret stops on its own, a 100 nF capacitor across the switch helps.
 
 The DC motors are driven from PCA9685 channels at 1 kHz:
 
@@ -267,7 +273,7 @@ Tilt never goes above `t700` either, counted at 1/8 step from that rest position
 
 ### Calibration, drivers and step mode: `h`, `e`, `m`
 
-**`h`** calibrates: it tells the robot it's at home. Put it there by hand first: the gun resting on its stop and pointing straight down the middle of the table. Pan and tilt then count from there (the turret too), the stepper drivers turn on if they were off, and the robot may move. Ball program and shot positions are measured from home. Replies: `Motors enabled.` (if they were off) and `Home set: pan and tilt count from here.` If the robot was feeding, it stops first (`Slider stopped.`), so a running program can't carry on from a home that moved.
+**`h`** calibrates: it tells the robot it's at home. Put it there by hand first: the gun resting on its stop and pointing straight down the middle of the table. Pan and tilt then count from there (the turret too), the stepper drivers turn on if they were off, and the robot may move. It also learns again which level the ball switch rests at, so nothing should press the switch while you send it. Ball program and shot positions are measured from home. Replies: `Motors enabled.` (if they were off) and `Home set: pan and tilt count from here.` If the robot was feeding, it stops first (`Slider stopped.`), so a running program can't carry on from a home that moved.
 
 Until it's calibrated, the robot refuses anything that moves it, with `Not calibrated: put the robot at home and send h.`:
 
@@ -349,9 +355,11 @@ Feeding: off
 Turret per ball: about 391 ms turning.
 Balls fired: 0
 Ball switch: released
+Ball switch rests: HIGH
+Ball switch presses: 0
 Top motor: 0
 Bottom motor: 0
-Version: 3.8.1
+Version: 3.9.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -383,7 +391,7 @@ Every press of the switch while feeding is a ball:
 - A press while the turret is stopped (between balls, or while pan, tilt or the wheels get ready) counts too, at once, and the stop time starts again from it.
 - One press is one ball, however long it lasts. After a press the switch must read released for 20 ms before the next press counts, so contact bounce or a ball resting on the switch can't count twice. Blips of electrical noise shorter than 0.5 ms don't hold that up, and a spike that's gone microseconds later doesn't count at all.
 - While the switch is pressed the turret doesn't start turning: it waits for the release, as at a limit switch. After a second it says `Waiting for the ball switch to be released.`, once.
-- Presses from before feeding started don't count.
+- Presses from before feeding started don't count. While the robot isn't feeding, each press prints `Ball switch pressed.`, to help check the switch.
 
 In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position. A shot program works the same way, and also moves tilt and changes the wheel speeds between shots.
 
@@ -425,7 +433,6 @@ In `panTiltMount.h`:
 | Constant | Default | Meaning |
 |---|---|---|
 | `PIN_BALL_SWITCH` | 2 | Ball switch pin. Must be an interrupt pin (D2 or D3) |
-| `BALL_SWITCH_ACTIVE_LOW` | 1 | 1: switch to GND, read with the internal pull-up. 0: a sensor that outputs HIGH when pressed |
 | `SLIDER_WHEEL_DIAMETER_MM` | 185 | Turret diameter in mm |
 | `SLIDER_GEAR_RATIO` | 1.0 | Motor turns per turret turn (1.0 means the motor drives the turret directly) |
 | `BALL_ADVANCE_MM` | 40 | Gap between balls at the turret's rim, used to calculate the turning time before any is measured |
@@ -454,6 +461,7 @@ In `panTiltMount.cpp`:
 | `BALL_SWITCH_RELEASE_MS` | 20 | How long the switch must read released before its next press counts |
 | `BALL_SWITCH_BLIP_US` | 500 | Readings of pressed shorter than this are taken as electrical noise: they don't count as a press by themselves and don't hold up re-arming |
 | `BALL_SWITCH_WAIT_NOTE_MS` | 1000 | How long the turret waits for the switch to be released before it says so |
+| `BALL_SWITCH_LEARN_MS` | 100 | How long the switch is read, at power-on and at `h`, to learn the level it rests at |
 | `MAX_FEED_PAUSE_MS` | 30000 | Longest `x` pause |
 | `MAX_PROGRAM_SECONDS_PER_BALL` | 60 | Longest time per ball in a ball program or shot program |
 | `SERIAL_COMMAND_IDLE_MS` | 50 | A command without a line ending ends once nothing more has arrived for this long |
@@ -498,7 +506,8 @@ The functions in `panTiltMount.cpp`, by section:
 - `ballSwitchInterrupt()`: runs on every press. If the switch is armed and still reads pressed (a spike of noise is already gone), it records a ball and disarms the switch.
 - `updateBallSwitch(now)`: counts a press the interrupt didn't, once the switch has read pressed for longer than a blip, and re-arms the switch once it has read released for 20 ms, so contact bounce or a ball resting on the switch can't count twice.
 - `takeBallSwitchEvent()`: true once for each ball the switch reported.
-- `ballSwitchPressed()`: reads the switch.
+- `ballSwitchPressed()`: reads the switch: pressed is the other level from the one it rests at.
+- `learnBallSwitchRestLevel()`: at power-on and at `h`, reads the switch for 100 ms and takes the level it reads most as its rest level.
 
 **Turret**
 

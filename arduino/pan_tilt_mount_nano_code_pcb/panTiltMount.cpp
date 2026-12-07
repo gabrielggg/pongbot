@@ -94,12 +94,15 @@ static bool slider_owns_step_mode_pins = false;
 #define BALL_SWITCH_RELEASE_MS 20 //After a press, the switch must read released this long before the next press counts
 #define BALL_SWITCH_BLIP_US 500 //Shorter readings of "pressed" (electrical noise) don't hold up re-arming after a press, and don't count by themselves
 #define BALL_SWITCH_WAIT_NOTE_MS 1000 //The turret has waited this long for the switch to be released: say so, once
+#define BALL_SWITCH_LEARN_MS 100 //How long the switch is read at power-on and at 'h' to learn the level it rests at
 
 static volatile bool ball_switch_armed = false; //A press now counts as a ball
 static volatile bool ball_switch_event = false; //A ball was reported and hasn't been handled yet
 static bool ball_switch_release_timing = false;
 static unsigned long ball_switch_released_since = 0;
 static bool ball_switch_reads_pressed = false; //As last read by updateBallSwitch()
+static volatile uint8_t ball_switch_pressed_level = LOW; //What D2 reads while the switch is pressed: the other level from the one it rests at
+static unsigned long ball_switch_presses = 0; //Presses counted since power-on, for the report
 static unsigned long ball_switch_pressed_since_us = 0;
 static unsigned long feed_switch_wait_since_ms = 0; //When the turret started waiting for the switch to be released
 static bool feed_switch_waiting = false;
@@ -465,14 +468,31 @@ static void stopDcMotors(void){
 /* the main loop also counts the switch reading pressed, in case an edge slipped by. After a press nothing else counts until the switch has read        */
 /* released for BALL_SWITCH_RELEASE_MS, so contact bounce or a ball resting on the switch can't count twice; blips of electrical noise shorter than     */
 /* BALL_SWITCH_BLIP_US don't hold that up. An edge that no longer reads pressed when the interrupt reads the pin, microseconds later, was a spike.      */
+/* Which level is "pressed" is learned at power-on and at each 'h': the level the switch rests at is "released", whichever way it's wired.             */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 static bool ballSwitchPressed(void){
-#if BALL_SWITCH_ACTIVE_LOW
-    return digitalRead(PIN_BALL_SWITCH) == LOW;
-#else
-    return digitalRead(PIN_BALL_SWITCH) == HIGH;
-#endif
+    return digitalRead(PIN_BALL_SWITCH) == ball_switch_pressed_level;
+}
+
+//Reads the switch for BALL_SWITCH_LEARN_MS and takes the level it reads most as its rest level: nothing may press it meanwhile.
+//A normally open switch to GND rests HIGH (the pull-up); a normally closed one, or a sensor module that outputs LOW until pressed, rests LOW.
+static void learnBallSwitchRestLevel(void){
+    unsigned int high = 0, low = 0;
+    unsigned long start = millis();
+    while(millis() - start < BALL_SWITCH_LEARN_MS){
+        if(digitalRead(PIN_BALL_SWITCH) == HIGH) high++;
+        else low++;
+        delayMicroseconds(200);
+    }
+    noInterrupts();
+    ball_switch_pressed_level = high >= low ? LOW : HIGH;
+    ball_switch_armed = false; //Armed again once it has read released for BALL_SWITCH_RELEASE_MS
+    ball_switch_event = false;
+    interrupts();
+    ball_switch_release_timing = false;
+    ball_switch_reads_pressed = false;
+    if(ball_switch_pressed_level == HIGH) printi(F("Ball switch rests LOW: a press reads HIGH.\n"));
 }
 
 static void ballSwitchInterrupt(void){
@@ -518,6 +538,7 @@ static void updateBallSwitch(unsigned long now){
 static bool takeBallSwitchEvent(void){
     if(!ball_switch_event) return false;
     ball_switch_event = false;
+    ball_switch_presses++;
     return true;
 }
 
@@ -797,7 +818,10 @@ static void waitForSwitchRelease(unsigned long now){
 }
 
 static void updateFeeding(unsigned long now){
-    if(feed_mode == FEED_OFF) return;
+    if(feed_mode == FEED_OFF){
+        if(takeBallSwitchEvent()) printi(F("Ball switch pressed.\n")); //Not feeding: say so, which helps when checking the switch
+        return;
+    }
 
     //A press while the turret is stopped is a ball too, counted at once
     if(feed_state != FEED_SEARCHING && takeBallSwitchEvent()){
@@ -956,6 +980,8 @@ static void printFeedingStatus(void){
     else{
         printi(F("Ball switch: released\n"));
     }
+    printi(ball_switch_pressed_level == LOW ? F("Ball switch rests: HIGH\n") : F("Ball switch rests: LOW\n"));
+    printi(F("Ball switch presses: "), ball_switch_presses);
 }
 
 static void debugReport(void){
@@ -1198,6 +1224,7 @@ static void handleSetHome(void){
     }
     if(!enable_state) toggleSteppersEnabled();
     calibrated = true;
+    learnBallSwitchRestLevel(); //The robot is at rest now, so is the switch: learn its level again, in case something pressed it at power-on
     printi(F("Home set: pan and tilt count from here.\n"));
 }
 
@@ -1389,13 +1416,9 @@ void initPanTilt(void){
     pinMode(PIN_TILT_HALL, INPUT_PULLUP);
     pinMode(PIN_SHUTTER_TRIGGER, OUTPUT);
     digitalWrite(PIN_SHUTTER_TRIGGER, LOW);
-#if BALL_SWITCH_ACTIVE_LOW
     pinMode(PIN_BALL_SWITCH, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, FALLING);
-#else
-    pinMode(PIN_BALL_SWITCH, INPUT);
-    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, RISING);
-#endif
+    learnBallSwitchRestLevel();
+    attachInterrupt(digitalPinToInterrupt(PIN_BALL_SWITCH), ballSwitchInterrupt, CHANGE); //Either way round: the interrupt checks the level
 
     loadSettings();
 
