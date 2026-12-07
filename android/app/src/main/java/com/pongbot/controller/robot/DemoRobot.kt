@@ -14,7 +14,7 @@ import kotlin.math.roundToLong
 
 /**
  * A pretend robot for trying the app without the real one. It answers commands with the same replies as the
- * firmware (version 3.8.0), including ball programs and shot programs with the firmware's timing. Its turret holds
+ * firmware (version 3.9.0), including ball programs and shot programs with the firmware's timing. Its turret holds
  * [turretCapacity] balls and is "refilled" whenever feeding starts. Once it's empty the turret keeps turning, looking
  * for a ball, until feeding is stopped, as the firmware's does. Like the firmware, it doesn't move until it's
  * calibrated ('h').
@@ -457,9 +457,11 @@ class DemoRobotLink(
         lines += listOf(
             "Balls fired: $ballsFired",
             "Ball switch: released",
+            "Ball switch rests: HIGH",
+            "Ball switch presses: $ballsFired",
             "Top motor: $topWheel",
             "Bottom motor: $bottomWheel",
-            "Version: 3.8.0",
+            "Version: 3.9.0",
             "---EEPROM---",
             "Pan/tilt step mode: $stepMode",
             "Pan max speed: ${f3(panMaxSpeed)}º/s",

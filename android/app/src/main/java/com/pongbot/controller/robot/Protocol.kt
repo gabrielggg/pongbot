@@ -175,6 +175,10 @@ data class RobotStatus(
     val turningMs: Int? = null,
     val ballsFired: Int? = null,
     val switchPressed: Boolean? = null,
+    /** The level the ball switch rests at, as the firmware learned it (3.9.0 and newer): true for HIGH. */
+    val switchRestsHigh: Boolean? = null,
+    /** Ball switch presses counted since power-on (3.9.0 and newer). */
+    val switchPresses: Long? = null,
     val topWheel: Int? = null,
     val bottomWheel: Int? = null,
     val invertPan: Boolean? = null,
@@ -213,6 +217,8 @@ data class RobotStatus(
         turningMs = turningMs ?: previous.turningMs,
         ballsFired = ballsFired ?: previous.ballsFired,
         switchPressed = switchPressed ?: previous.switchPressed,
+        switchRestsHigh = switchRestsHigh ?: previous.switchRestsHigh,
+        switchPresses = switchPresses ?: previous.switchPresses,
         topWheel = topWheel ?: previous.topWheel,
         bottomWheel = bottomWheel ?: previous.bottomWheel,
         invertPan = invertPan ?: previous.invertPan,
@@ -400,6 +406,12 @@ class ReplyParser {
             turningMs = turretTiming,
             ballsFired = report["Balls fired"]?.trim()?.toIntOrNull(),
             switchPressed = report["Ball switch"]?.trim()?.let { it == "pressed" },
+            switchRestsHigh = when (report["Ball switch rests"]?.trim()) {
+                "HIGH" -> true
+                "LOW" -> false
+                else -> null
+            },
+            switchPresses = report["Ball switch presses"]?.trim()?.toLongOrNull(),
             topWheel = report["Top motor"]?.trim()?.toIntOrNull(),
             bottomWheel = report["Bottom motor"]?.trim()?.toIntOrNull(),
             invertPan = saved?.get("Pan invert")?.trim()?.let { it == "1" },

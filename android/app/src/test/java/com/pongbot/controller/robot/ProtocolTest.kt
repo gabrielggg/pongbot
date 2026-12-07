@@ -157,7 +157,7 @@ class ReplyParserTest {
     fun statusReportSaysWhetherTheRobotIsCalibrated() {
         for ((line, calibrated) in listOf("Calibrated: 0" to false, "Calibrated: 1" to true)) {
             val parser = ReplyParser()
-            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.8.0", "-------").mapNotNull { parser.parse(it) }
+            val events = listOf("---Status---", "Enable state: 0", line, "Version: 3.9.0", "-------").mapNotNull { parser.parse(it) }
             val status = (events.single() as RobotEvent.StatusReport).status
             assertEquals(calibrated, status.calibrated)
             assertEquals(false, status.driversEnabled)
@@ -217,12 +217,25 @@ class ReplyParserTest {
         assertEquals(391, status.turningMs)
         assertEquals(14, status.ballsFired)
         assertEquals(false, status.switchPressed)
+        // Firmware before 3.9.0 doesn't say how the switch rests or how often it was pressed
+        assertNull(status.switchRestsHigh)
+        assertNull(status.switchPresses)
         assertEquals(750, status.topWheel)
         assertEquals(0, status.bottomWheel)
         assertEquals(false, status.invertPan)
         assertEquals(true, status.invertTilt)
         assertEquals(true, status.hasSavedSettings)
         assertTrue(status.supportsReverseWheels)
+    }
+
+    @Test
+    fun theBallSwitchsRestLevelAndPresses() {
+        val parser = ReplyParser()
+        val lines = listOf("---Status---", "Ball switch: released", "Ball switch rests: LOW", "Ball switch presses: 12", "Version: 3.9.0", "-------")
+        val status = (lines.mapNotNull { parser.parse(it) }.single() as RobotEvent.StatusReport).status
+        assertEquals(false, status.switchPressed)
+        assertEquals(false, status.switchRestsHigh)
+        assertEquals(12L, status.switchPresses)
     }
 
     @Test
