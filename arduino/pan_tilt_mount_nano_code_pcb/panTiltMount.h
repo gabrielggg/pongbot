@@ -20,9 +20,8 @@
 #define PIN_DIRECTION_TILT 5
 #define PIN_STEP_PAN 4
 #define PIN_DIRECTION_PAN 3
-#define PIN_BALL_SWITCH 2 //Limit switch pressed by each ball that is fired. Must be D2 or D3 (interrupt pins); D3 is taken.
-//D2 has its internal pull-up on. The level the switch rests at is learned at power-on and at each calibration ('h'), and a press is the other level,
-//so a normally open switch to GND (rests HIGH), a normally closed one (rests LOW) and sensor modules that drive D2 either way all work.
+#define PIN_BALL_SWITCH 2 //Limit switch pressed by the ball in position: each ball keeps it pressed until the turret moves it on
+//Wiring: the microswitch's C (COM) to GND, NO to D2, NC left free. D2's internal pull-up holds it HIGH at rest, and a press pulls it LOW.
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 /* Step modes                                                                                                                                           */
@@ -52,6 +51,7 @@
 #define SLIDER_GEAR_RATIO 1.0 //Motor turns per turret turn: 1.0 = motor drives the turret directly
 #define BALL_ADVANCE_MM 40.0 //Ball spacing at the turret rim: only used to estimate the turret's move time for the first ball
 #define BALL_SEARCH_AHEAD_MM 100.0 //While the turret searches for a ball its target is kept at least this far ahead, plus its stopping distance, so it never slows down before the switch is pressed
+#define BALL_PAST_SWITCH_STEPS 1 //When the next ball presses the switch the turret makes this many more full steps (2.9 mm each), then stops: the ball ends 2.9 to 5.8 mm past where the switch closed, not at its edge
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
 #define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 51.7 degrees up from rest, 21.7 above level
@@ -87,7 +87,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.9.0"
+#define VERSION_NUMBER "3.9.4"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 

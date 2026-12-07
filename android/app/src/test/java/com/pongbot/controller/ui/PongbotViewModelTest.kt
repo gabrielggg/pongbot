@@ -44,7 +44,7 @@ class PongbotViewModelTest {
         vm.connectDemo()
         idle(500)
         assertTrue(state.connected)
-        assertEquals("3.9.0", state.robot.status.firmwareVersion)
+        assertEquals("3.9.4", state.robot.status.firmwareVersion)
         // Like the robot at power-on: nothing moves until it's calibrated at home
         assertEquals(false, state.robot.status.calibrated)
         assertTrue(state.needsCalibration)
