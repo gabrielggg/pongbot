@@ -12,7 +12,7 @@ More screenshots are in [`app/screenshots`](app/screenshots).
 
 You need a phone with Android 8.0 or newer.
 
-- **From an APK:** download [`apk/pongbot-2.5-debug.apk`](apk/pongbot-2.5-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/nospin-17965239917188/android/apk/pongbot-2.5-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
+- **From an APK:** download [`apk/pongbot-2.6-debug.apk`](apk/pongbot-2.6-debug.apk) ([direct link](https://github.com/gabrielggg/pongbot/raw/claude/turret-179666841532375/android/apk/pongbot-2.6-debug.apk)) on the phone and open it. Android asks you to allow installing apps from that source (your browser or file manager) the first time. It's a debug build: if Android won't install it over an older copy built on another computer, uninstall the old one first.
 - **From the source:** run `./gradlew assembleDebug` in this folder. The APK is written to `app/build/outputs/apk/debug/app-debug.apk`. You need JDK 17 or newer and the Android SDK; opening this folder in Android Studio sets both up.
 
 ## Connect to the robot
@@ -52,7 +52,7 @@ At the top, pick **Targets** (any spot, any spin) or **Zones** (left, center and
 
 #### Targets
 
-A program of up to 16 targets anywhere on the player's half, except the 30 cm past the net. Each target has its own ball and number of balls. The robot fires them in order, round after round, until the turret is empty.
+A program of up to 16 targets anywhere on the player's half, except the 30 cm past the net. Each target has its own ball and number of balls. The robot fires them in order, round after round, until you press Stop.
 
 - **Where the balls go:** tap the table to add a target, tap a target to pick it, and drag it to move it. With **Grid** on, targets snap to nine spots: short, mid and long, by left, center and right. Turn it off to put a target anywhere. The color is the spin: orange topspin, blue backspin, grey none.
 - **No targets by the net:** the first 30 cm past the net is shaded, with a red line at its edge. No target goes there: a tap in it adds nothing, a target dragged into it stops at the line, and a program saved with a target there brings it back on the line. The robot's slowest ball can't come down that short anyway (22 to 26 cm past the net at the very shortest), and it wouldn't be a realistic ball.
@@ -139,9 +139,9 @@ Pan turns the robot towards the spot. Tilt sets how far the ball flies, and that
 - **Rhythm:** seconds per ball, from 0.4 to 6, with presets. The bar underneath shows how each ball's time splits between the turret turning and waiting. That's the same calculation the firmware does, and it warns you when you ask for more than the turret can do.
 - **Spin:** pick a shot to set up when the drill starts. The app sets the wheels and height, then waits 1.5 s for the wheels to speed up before the first ball.
 - **Drills:** built-in drills and your own. Tap to load one, tap **Save** to keep the current one, and long-press one of yours to delete it.
-- **Start** sends the ball program, for example `p353-2`, and **Stop** sends `p0`. The program repeats until the turret runs out of balls.
+- **Start** sends the ball program, for example `p353-2`, and **Stop** sends `p0`. The program repeats until you press Stop.
 
-While a drill runs, the zone being fired at glows, its balls tick off, and each ball flies across the table. The bar at the bottom shows the ball count, the side and the turret's stop time. Moving the rhythm slider changes the rate straight away without starting over. Changing the balls shows an **Apply** button, which restarts the drill with the new balls. If the turret runs out of balls, the app tells you.
+While a drill runs, the zone being fired at glows, its balls tick off, and each ball flies across the table. The bar at the bottom shows the ball count, the side and the turret's stop time. Moving the rhythm slider changes the rate straight away without starting over. Changing the balls shows an **Apply** button, which restarts the drill with the new balls.
 
 ### Spin
 
@@ -174,6 +174,7 @@ Everything the app sends and the robot answers. Quick buttons send common comman
 - The firmware doesn't answer the tilt command, so the app counts tilt steps itself from home. The robot's status report and `h` set it right again. After a target program ends, the app asks for a status report, because the robot may already have turned to the next target.
 - Targets are aimed from home. Tilt's home is the gun resting on its stop, where it is when you switch the robot on; tilt never goes below it. Pan's home points exactly down the table's center line. Test balls learned with one home are wrong for another.
 - If left and right look swapped after a few test balls, the app says so. Turn on **Reverse pan** in the Robot tab and undo those test balls.
+- The turret turns until a ball presses the switch, however far that is (firmware 3.8.0). With the turret empty it keeps turning until you press Stop. Older firmware stopped by itself after about a fifth of a turn without a ball, and the app showed **Out of balls**.
 - The screen stays on while balls are flying.
 - Your drills, target programs, shots and test balls are kept on the phone.
 

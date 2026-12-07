@@ -3,7 +3,7 @@
  *
  * - Pan and tilt run at 1/8 step (precision). The step mode can be changed with the 'm' command.
  * - The slider stepper runs at full step (maximum torque per step) and turns the ball turret. For each ball it turns until the ball switch
- *   reports the ball fired, stops for a while, then turns again.
+ *   reports the ball fired, however far that is, stops for a while, then turns again.
  * - 'x' feeds balls at the current pan position with a fixed stop time. A side program ('p', e.g. p353-2) fires a number of balls at the
  *   left, center and right pan positions; a shot program ('n', 'a', 'g') fires at any pan and tilt with its own wheel speeds. Both run
  *   at a set rate: the turret's stop time after each ball is worked out from it.
@@ -136,6 +136,7 @@ static FeedState feed_state = FEED_WAITING;
 static unsigned long feed_pause_ms = 500; //'x': turret stop after each ball
 static unsigned long feed_next_search_ms = 0; //When the turret may start turning for the next ball
 static unsigned long feed_search_start_ms = 0;
+static long turret_search_ahead_steps = 0; //How far ahead of the turret its target is kept while it searches, see keepTurretSearching()
 static unsigned long feed_last_ball_ms = 0;
 static float feed_move_ms = 0; //Average time the turret turns for one ball, updated after every ball
 static float feed_move_speed = 0; //Turret speed feed_move_ms belongs to
@@ -504,13 +505,23 @@ static bool takeBallSwitchEvent(void){
 /* Turret                                                                                                                                                 */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-//Starts turning the turret towards the next ball, for at most BALL_SEARCH_MAX_MM. Fails while pan or tilt are moving.
+//Starts turning the turret towards the next ball. It turns until the switch is pressed (see keepTurretSearching()). Fails while pan or tilt are moving.
 static bool startTurretSearch(unsigned long now){
     if(!claimStepModePinsForSlider()) return false;
     ball_switch_event = false; //Ignore anything the switch reported while the turret was stopped
-    stepper_slider.move(lround(sliderMillimetresToSteps(BALL_SEARCH_MAX_MM)));
+    //The target stays more than the turret's stopping distance ahead, so it never starts slowing down: twice that distance plus BALL_SEARCH_AHEAD_MM,
+    //topped up whenever less than half of it is left
+    float maxSpeed = stepper_slider.maxSpeed();
+    long stoppingSteps = (long)(maxSpeed * maxSpeed / (2.0 * sliderMillimetresToSteps(SLIDER_ACCELERATION))) + 1;
+    turret_search_ahead_steps = 2 * stoppingSteps + lround(sliderMillimetresToSteps(BALL_SEARCH_AHEAD_MM));
+    stepper_slider.move(turret_search_ahead_steps);
     feed_search_start_ms = now;
     return true;
+}
+
+//Keeps the turret turning at its speed while it searches for a ball, however long it takes: there is no limit on how far it turns.
+static void keepTurretSearching(void){
+    if(stepper_slider.distanceToGo() < turret_search_ahead_steps / 2) stepper_slider.move(turret_search_ahead_steps);
 }
 
 //Stops the turret at once (at its low speed the motor stops within a step) and hands the step-mode pins back to pan/tilt.
@@ -529,7 +540,8 @@ static void stopTurret(void){
 /* A program is a list of steps, each fired a number of balls in a row: a side program ('p353-2') has a step per side and only moves pan;                 */
 /* a shot program ('n', 'a', 'g') has a step per shot and also sets tilt and the wheel speeds. Between steps pan and tilt move after                      */
 /* PAN_AFTER_BALL_DELAY_MS, and changed wheels get WHEEL_SPIN_UP_MS before the next ball.                                                                 */
-/* The turret only starts turning while pan and tilt are still. If it turns BALL_SEARCH_MAX_MM without a ball, feeding stops.                             */
+/* The turret only starts turning while pan and tilt are still. It turns until a ball presses the switch, however far that is: with the turret empty it */
+/* keeps turning until feeding is stopped. A manual pan or tilt move while it turns pauses it until pan and tilt are still, then it carries on.           */
 /*--------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
 static long sidePanSteps(uint8_t side){
@@ -775,9 +787,12 @@ static void updateFeeding(unsigned long now){
                 stopTurret();
                 ballFired(now);
             }
-            else if(!stepper_slider.isRunning()){ //Turned BALL_SEARCH_MAX_MM without a ball
-                stopFeeding();
-                printi(F("No ball reached the switch: feeding stopped.\n"));
+            else if(panTiltMoving()){ //A manual pan or tilt move ('x' feeding goes on): pan and tilt need the shared pins, so the turret waits
+                stopTurret();
+                feed_state = FEED_WAITING; //Turns again once pan and tilt are still
+            }
+            else{
+                keepTurretSearching(); //No ball yet: on it turns, until the switch is pressed
             }
         }
         break;

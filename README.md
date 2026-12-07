@@ -117,7 +117,7 @@ B0         top wheel off
 
 ### Ball program: `p<L><C><R>-<seconds>`
 
-**`p353-2`** fires 3 balls at the left, then 5 at the center, then 3 at the right, one ball every 2 seconds. Then it starts again from the left. It keeps going until you send `p0`, `x0` or a manual pan move, or until the turret runs out of balls.
+**`p353-2`** fires 3 balls at the left, then 5 at the center, then 3 at the right, one ball every 2 seconds. Then it starts again from the left. It keeps going until you send `p0`, `x0` or a manual pan move. If the turret runs out of balls, it keeps turning, looking for the next one, until you stop it.
 
 - The three digits are the number of balls at the left, center and right, 0 to 9 each. A 0 skips that side: `p303-2` alternates between left and right.
 - The number after `-` is the time per ball in seconds, up to 60. Decimals work: `p132-1.5`.
@@ -203,7 +203,7 @@ g0                       stop
 - `Invalid shot: stop the program first.` while it's running. Send `g0` or `n` first.
 - Send the `a` commands one at a time and wait for each reply. A reply takes about 50 ms to send at 9600 baud, and commands sent faster than the firmware answers them can overflow the Arduino's 64-byte input buffer. The app does this for you.
 
-**`g<seconds>`** runs the list from the first shot, one ball every `<seconds>`. The time can be more than 0 and at most 60 seconds, and decimals work: `g1.5`. After the last shot it starts again from the first. It keeps going until you send `g0`, `n`, `p0`, `x0` or a manual pan move, or until the turret runs out of balls. Sending `g` again while it runs only changes the rate, from the next ball.
+**`g<seconds>`** runs the list from the first shot, one ball every `<seconds>`. The time can be more than 0 and at most 60 seconds, and decimals work: `g1.5`. After the last shot it starts again from the first. It keeps going until you send `g0`, `n`, `p0`, `x0` or a manual pan move. If the turret runs out of balls, it keeps turning until you stop it. Sending `g` again while it runs only changes the rate, from the next ball.
 
 ```
 Shot program: 3 shots, 6 balls per round, 2.00 s per ball.
@@ -245,9 +245,9 @@ So the first ball after a change of place or spin comes later than the time per 
 
 ### When no ball reaches the switch
 
-If the turret turns 120 mm at its rim (about 3 balls' worth) without the switch being pressed, feeding stops and it prints `No ball reached the switch: feeding stopped.`
+The turret turns until the switch is pressed, however far that is: there's no limit. If the turret is empty, or the switch isn't connected or isn't pressed by the balls, it keeps turning until you stop feeding with `x0`, `p0` or `g0`. `R` shows whether the switch reads `pressed` or `released` right now, which helps when checking the wiring.
 
-That's what happens when the turret is empty. It also happens if the switch isn't connected or isn't pressed by the balls, and then up to about 3 balls can come out before it stops. `R` shows whether the switch reads `pressed` or `released` right now, which helps when checking the wiring.
+Firmware before 3.8.0 stopped feeding instead after 120 mm of turning without a ball, and printed `No ball reached the switch: feeding stopped.`
 
 ### Pan: `p<steps>` and `p0`
 
@@ -351,7 +351,7 @@ Balls fired: 0
 Ball switch: released
 Top motor: 0
 Bottom motor: 0
-Version: 3.7.1
+Version: 3.8.0
 ---EEPROM---
 Pan/tilt step mode: 8
 Pan max speed: 2000.000º/s
@@ -374,12 +374,12 @@ A byte with the value 4 followed by 6 more bytes is the speed packet from the or
 For each ball, the turret:
 
 1. waits until its stop time is over and pan and tilt are still,
-2. turns at its set speed until the ball switch is pressed (the ball has been fired),
+2. turns at its set speed until the ball switch is pressed (the ball has been fired), however far that is,
 3. stops at once.
 
 In a ball program, pan moves to the next side only between balls, after the last ball at a side. So pan never moves while a ball is on its way, and every ball at a side leaves from the same position. A shot program works the same way, and also moves tilt and changes the wheel speeds between shots.
 
-The turret and pan/tilt never move at the same time (see [Step modes](#step-modes)). A `t` command sent while the turret is turning starts once the ball has been fired, normally within about 0.4 s at the default speed. The same goes for a `p` move during `x` feeding. A `p` move during a ball program ends the program and stops the turret at once.
+The turret and pan/tilt never move at the same time (see [Step modes](#step-modes)). A `t` command sent while the turret is turning pauses the turret: tilt moves first, then the turret carries on turning until the switch is pressed. The same goes for a `p` move during `x` feeding. A `p` move during a ball program ends the program and stops the turret at once.
 
 ## Step modes
 
@@ -421,7 +421,7 @@ In `panTiltMount.h`:
 | `SLIDER_WHEEL_DIAMETER_MM` | 185 | Turret diameter in mm |
 | `SLIDER_GEAR_RATIO` | 1.0 | Motor turns per turret turn (1.0 means the motor drives the turret directly) |
 | `BALL_ADVANCE_MM` | 40 | Gap between balls at the turret's rim, used to calculate the turning time before any is measured |
-| `BALL_SEARCH_MAX_MM` | 120 | How far the turret turns without a ball before feeding stops |
+| `BALL_SEARCH_AHEAD_MM` | 100 | While the turret looks for a ball, how far ahead its target is kept, on top of its stopping distance, so it never slows down before the switch is pressed. The turret has no limit on how far it turns |
 | `SLIDER_ACCELERATION` | 600 | Turret acceleration, mm/s² at the rim |
 | `PAN_ACCELERATION` | 300 | Pan acceleration, °/s² |
 | `TILT_ACCELERATION` | 150 | Tilt acceleration, °/s² (about 2030 steps/s² at 1/8 step), as in the original firmware |
@@ -492,7 +492,8 @@ The functions in `panTiltMount.cpp`, by section:
 
 **Turret**
 
-- `startTurretSearch(now)`: takes the step-mode pins and starts turning, for at most `BALL_SEARCH_MAX_MM`. Refuses while pan or tilt are moving.
+- `startTurretSearch(now)`: takes the step-mode pins and starts turning. Refuses while pan or tilt are moving.
+- `keepTurretSearching()`: keeps the turret's target ahead of it while it looks for a ball, so it turns on at its speed until the switch is pressed.
 - `stopTurret()`: stops the turret at once and gives the pins back to pan and tilt.
 
 **Ball feeding**
@@ -502,8 +503,8 @@ The functions in `panTiltMount.cpp`, by section:
 - `startShotProgram(periodMs)`: starts the shot list, or only changes the rate if it's running.
 - `startProgram()`: starts the loaded program from its first step.
 - `aimAtStep(index, now)`: moves pan to a step, and for a shot also tilt and the wheel speeds, setting how long the wheels need to spin up.
-- `stopFeeding()`: stops all feeding (`x0`, `p0`, `g0`, `n`, a manual pan move, or no ball found).
-- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until a ball is fired, and in a program aim at the next step when a step is done.
+- `stopFeeding()`: stops all feeding (`x0`, `p0`, `g0`, `n` or a manual pan move).
+- `updateFeeding(now)`: the feeding cycle: wait for the stop time and the wheels, turn until a ball is fired (pausing while a manual pan or tilt move goes first), and in a program aim at the next step when a step is done.
 - `ballFired(now)`: runs after each ball. Updates the average turning time, works out the stop time, counts the balls at the current step and moves on to the next step.
 - `nominalBallMoveMs()`: calculated turning time for one ball, using the same speed-up as AccelStepper.
 - `programStopMs()`: stop time = time per ball − average turning time, or 0 if the turret can't keep up.

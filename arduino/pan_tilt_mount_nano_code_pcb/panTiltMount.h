@@ -48,12 +48,12 @@
 #define PAN_GEAR_RATIO 8.4705882352941176470588235294118 //144/17 teeth, as counted on pongbot: p400 turns pan 10.6 degrees at 1/8 step
 #define TILT_GEAR_RATIO 3.047619047619047619047619047619 //64/21 teeth, the original pan/tilt head's: t400 turns the gun 29.5 degrees at 1/8 step. On pongbot the gun rests 30 degrees below level (measured), so t406 makes it level
 
-//The slider stepper drives the ball turret. It turns until the ball switch reports a ball, then stops.
+//The slider stepper drives the ball turret. It turns until the ball switch reports a ball, however far that is, then stops.
 //Slider distances and speeds (the 'X' command, the debug report) are in millimetres at the turret rim.
 #define SLIDER_WHEEL_DIAMETER_MM 185.0
 #define SLIDER_GEAR_RATIO 1.0 //Motor turns per turret turn: 1.0 = motor drives the turret directly
 #define BALL_ADVANCE_MM 40.0 //Ball spacing at the turret rim: only used to estimate the turret's move time for the first ball
-#define BALL_SEARCH_MAX_MM 120.0 //If the turret turns this far without a ball reaching the switch, feeding stops (turret empty or switch not working)
+#define BALL_SEARCH_AHEAD_MM 100.0 //While the turret searches for a ball its target is kept at least this far ahead, plus its stopping distance, so it never slows down before the switch is pressed
 
 #define PAN_ACCELERATION 300.0 //degrees/second^2
 #define TILT_MAX_EIGHTH_STEPS 700L //Highest tilt, in steps from home (the rest stop) at 1/8 step: t700 is 51.7 degrees up from rest, 21.7 above level
@@ -89,7 +89,7 @@
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
-#define VERSION_NUMBER "3.7.1"
+#define VERSION_NUMBER "3.8.0"
 
 /*------------------------------------------------------------------------------------------------------------------------------------------------------*/
 
