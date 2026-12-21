@@ -18,7 +18,7 @@ You need a phone with Android 8.0 or newer.
 ## Connect to the robot
 
 1. Switch the robot on.
-2. In Android's Bluetooth settings, pair **JDY-31**. Its PIN is usually 1234 or 0000.
+2. In Android's Bluetooth settings, pair **JDY-31**. Its PIN is usually 1234 or 0000. If the robot has the dual-mode JDY-33 that the [iPhone app](../ios/README.md) needs, pair **JDY-33-SPP**, its Bluetooth Classic side (PIN 1234).
 3. In the app, tap **Connect** at the top right and pick it. The first time, the app asks for permission to use Bluetooth.
 
 The app finds the robot among your paired devices and highlights it. When it connects, it asks the robot for a status report and shows its settings, its launcher wheels and whether it's feeding.

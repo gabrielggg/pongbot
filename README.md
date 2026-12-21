@@ -10,9 +10,10 @@ A **ball program** such as `p353-2` fires 3 balls to the left, 5 to the center a
 
 A **shot program** sends each ball where you choose: up to 16 shots, each with its own pan and tilt position, wheel speeds (spin) and number of balls.
 
-You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module, or with the [Android app](#android-app).
+You control it with short text commands over serial at 9600 baud, through USB or the Bluetooth module, or with the [Android app](#android-app) or the [iPhone app](#iphone-app).
 
 - [Android app](#android-app)
+- [iPhone app](#iphone-app)
 - [Hardware](#hardware)
 - [Building and uploading](#building-and-uploading)
 - [Serial commands](#serial-commands)
@@ -25,6 +26,10 @@ You control it with short text commands over serial at 9600 baud, through USB or
 ## Android app
 
 The [`android`](android) folder has an app that controls the robot over Bluetooth. You tap targets anywhere on a picture of the table, each with topspin, backspin or no spin, and the app sends them as a shot program. It works out pan and tilt for each spot from your tested shots, and corrects them from test balls you mark on the table. It also runs the left, center and right ball programs, sets the spin, aims the robot and changes its settings. A demo mode lets you try it without the robot. See [android/README.md](android/README.md) to install and use it.
+
+## iPhone app
+
+The [`ios`](ios) folder has the same app for iPhone, built from the Android app's code with Compose Multiplatform. GitHub's Mac runners build it, and the unsigned IPA is kept in [`ios/ipa`](ios/ipa): install it with AltStore or Sideloadly. An iPhone reaches the robot over Bluetooth Low Energy, so the robot needs a dual-mode JDY-33 module in place of the JDY-31. The Android app works with the JDY-33 too. See [ios/README.md](ios/README.md).
 
 ## Hardware
 
