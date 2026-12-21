@@ -1,0 +1,33 @@
+name: iOS app
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runner info
+        run: |
+          echo "::notice title=macOS::$(sw_vers -productVersion) $(uname -m)"
+          echo "::notice title=Xcode installs::$(ls /Applications | grep -i '^Xcode' | tr '\n' ' ')"
+          echo "::notice title=Default Xcode::$(xcodebuild -version | tr '\n' ' ') at $(xcode-select -p)"
+          echo "::notice title=Java::$(java -version 2>&1 | head -1) JAVA_HOME_17=${JAVA_HOME_17_arm64:-${JAVA_HOME_17_X64:-none}} JAVA_HOME_21=${JAVA_HOME_21_arm64:-${JAVA_HOME_21_X64:-none}}"
+          echo "::notice title=Tools::brew $(brew --version | head -1) xcodegen $(command -v xcodegen || echo missing)"
+          echo "::notice title=iOS SDKs::$(xcodebuild -showsdks 2>/dev/null | grep -i iphoneos | tr -s ' ' | tr '\n' ' ')"
