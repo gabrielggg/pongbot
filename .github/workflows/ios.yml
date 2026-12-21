@@ -1,6 +1,7 @@
 # Builds the iPhone app (ios/) on a GitHub Mac runner, unsigned, and commits the IPA to ios/ipa/ on the same branch.
 # Sideload it with AltStore or Sideloadly, which sign it with your Apple ID. A push by this workflow doesn't start it
-# again, and the build is skipped when ios/ipa/BUILD.txt says the IPA was already built from the same sources.
+# again, nor does a push of docs or screenshots only, and the build is skipped when ios/ipa/BUILD.txt says the IPA
+# was already built from the same sources.
 name: iOS app
 
 on:
@@ -8,6 +9,9 @@ on:
     branches: ["**"]
     paths:
       - "ios/**"
+      - "!ios/**/*.md"
+      - "!ios/screenshots/**"
+      - "!ios/ipa/**"
       - ".github/workflows/ios.yml"
   workflow_dispatch:
 

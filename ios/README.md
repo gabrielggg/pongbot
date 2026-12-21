@@ -8,7 +8,13 @@ An iPhone reaches the robot over Bluetooth Low Energy, so the robot needs a **JD
 |---|---|---|---|
 | <img src="screenshots/targets.png" width="200"> | <img src="screenshots/targets-marking.png" width="200"> | <img src="screenshots/drill-running.png" width="200"> | <img src="screenshots/connect-sheet.png" width="200"> |
 
-These are drawn on a computer at iPhone size (393 × 852 points). On the iPhone the text uses the iPhone's own font. More are in [`screenshots`](screenshots).
+These are drawn on a computer at iPhone size (393 × 852 points). On the iPhone the text uses the iPhone's own font, as in these from the iOS Simulator, taken by every build:
+
+| Starting | Demo robot connected | Connection sheet (the Simulator has no Bluetooth) |
+|---|---|---|
+| <img src="screenshots/simulator-start.png" width="200"> | <img src="screenshots/simulator-demo.png" width="200"> | <img src="screenshots/simulator-connect.png" width="200"> |
+
+More are in [`screenshots`](screenshots).
 
 ## Install
 
@@ -34,8 +40,8 @@ The **JDY-33** is a dual-mode module: Bluetooth Classic like the JDY-31, and Blu
 
 - **Wiring:** it takes the JDY-31's place with the same four wires: VCC, GND, its TXD to the Nano's RX and its RXD to the Nano's TX.
 - **Baud rate:** it talks at 9600 baud out of the box, like the JDY-31 and the firmware. The firmware doesn't change.
-- **iPhone:** the app uses its BLE side, which shows up as **JDY-33-BLE**. There's nothing to pair in Settings.
-- **Android:** the [Android app](../android/README.md) uses its Classic side, **JDY-33-SPP**, which you pair in Bluetooth settings like the JDY-31 (PIN 1234). The Android app doesn't change either.
+- **iPhone:** the app uses its BLE side, which usually shows up as **JDY-33-BLE**. There's nothing to pair in Settings.
+- **Android:** the [Android app](../android/README.md) uses its Classic side, usually **JDY-33-SPP**, which you pair in Bluetooth settings like the JDY-31 (PIN 1234). The Android app doesn't change either.
 
 One module serves both phones, one at a time: it takes a single connection. Disconnect one phone before connecting the other.
 
@@ -89,9 +95,10 @@ The workflow [`.github/workflows/ios.yml`](../.github/workflows/ios.yml) builds 
 
 1. It runs the tests.
 2. It builds the Kotlin code into a framework and the app with Xcode, without signing.
-3. It commits `ipa/pongbot-<version>-unsigned.ipa` and `ipa/BUILD.txt` to the same branch.
+3. It builds the app for the iOS Simulator and starts it three ways: plain, with the demo robot connected and with the connection sheet open. If it quits, the build fails and no IPA is committed. Its screenshots are the `simulator-*.png` in `screenshots`.
+4. It commits `ipa/pongbot-<version>-unsigned.ipa`, `ipa/BUILD.txt` and the screenshots to the same branch.
 
-`BUILD.txt` records the version, the commit and the sources the IPA was built from. A push that doesn't change the sources (docs or screenshots only) skips the build. To build again anyway, run the workflow by hand from the repository's Actions tab.
+`BUILD.txt` records the version, the commit and the sources the IPA was built from. A push that changes only docs or screenshots doesn't start the workflow, and one that doesn't change the sources (after a merge, say) skips the build. To build again anyway, run the workflow by hand from the repository's Actions tab.
 
 ### On a Mac
 
@@ -121,7 +128,7 @@ The app's Kotlin code also compiles and runs its tests on Linux and Windows, wit
 | `commonMain/.../util/` | Stand-ins for Android's `String.format`, `SystemClock` and `Math` and Java's caches |
 | `shared/src/iosMain/.../ios/IosBluetooth.kt` | CoreBluetooth: finding the JDY-33, connecting, notifications in as lines, commands out in 20-byte writes at the module's serial pace |
 | `shared/src/iosMain/.../ios/IosPlatform.kt` | User defaults, keeping the screen on, opening Settings |
-| `shared/src/iosMain/.../MainViewController.kt` | The app's view controller, for Swift |
+| `shared/src/iosMain/.../MainViewController.kt` | The app's view controller, for Swift. The launch arguments `-demo` and `-connect` connect the demo robot or open the connection sheet, for the Simulator check |
 | `shared/src/jvmTest` | The Android app's tests, tests of the stand-ins against Java, and the screenshots |
 | `iosApp/iosApp` | The Swift app that shows the view controller, `Info.plist` and the icon |
 | `iosApp/project.yml` | The Xcode project, for XcodeGen |
