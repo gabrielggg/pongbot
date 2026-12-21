@@ -5,6 +5,7 @@ package com.pongbot.controller.ios
 import com.pongbot.controller.robot.BluetoothAccess
 import com.pongbot.controller.robot.BluetoothInfo
 import com.pongbot.controller.robot.BluetoothPermission
+import com.pongbot.controller.robot.LineFramer
 import com.pongbot.controller.robot.RobotDevice
 import com.pongbot.controller.robot.RobotLink
 import com.pongbot.controller.robot.RobotLinkException
@@ -246,7 +247,7 @@ internal class BleLink(
 
     private val delegate = PeripheralDelegate(this)
     private val sending = Mutex()
-    private val pending = mutableListOf<Byte>()
+    private val framer = LineFramer()
     private var step: CompletableDeferred<Unit>? = null
     private var servicesLeft = 0
     private var notifyCharacteristic: CBCharacteristic? = null
@@ -407,20 +408,7 @@ internal class BleLink(
     fun valueChanged(characteristic: CBCharacteristic, error: NSError?) {
         if (error != null || characteristic != notifyCharacteristic) return
         val data = characteristic.value ?: return
-        for (byte in data.toByteArray()) {
-            if (byte == NEWLINE) {
-                emitLine()
-            } else {
-                pending.add(byte)
-                if (pending.size >= MAX_LINE_BYTES) emitLine()
-            }
-        }
-    }
-
-    private fun emitLine() {
-        val line = pending.toByteArray().decodeToString().trimEnd('\r')
-        pending.clear()
-        incoming.trySend(line)
+        framer.feed(data.toByteArray()).forEach { incoming.trySend(it) }
     }
 
     fun wrote(characteristic: CBCharacteristic, error: NSError?) {
@@ -447,8 +435,6 @@ internal class BleLink(
         /** A BLE write without a bigger MTU carries 20 bytes. */
         const val CHUNK_BYTES = 20
         const val SERIAL_US_PER_BYTE = 1100
-        const val MAX_LINE_BYTES = 512
-        const val NEWLINE = '\n'.code.toByte()
     }
 }
 
