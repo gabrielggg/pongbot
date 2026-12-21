@@ -1,3 +1,6 @@
+# Builds the iPhone app (ios/) on a GitHub Mac runner, unsigned, and commits the IPA to ios/ipa/ on the same branch.
+# Sideload it with AltStore or Sideloadly, which sign it with your Apple ID. A push by this workflow doesn't start it
+# again, and the build is skipped when ios/ipa/BUILD.txt says the IPA was already built from the same sources.
 name: iOS app
 
 on:
@@ -20,14 +23,128 @@ jobs:
     name: Unsigned IPA
     runs-on: macos-15
     timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Runner info
+      - name: Is the IPA up to date?
+        id: source
         run: |
-          echo "::notice title=macOS::$(sw_vers -productVersion) $(uname -m)"
-          echo "::notice title=Xcode installs::$(ls /Applications | grep -i '^Xcode' | tr '\n' ' ')"
-          echo "::notice title=Default Xcode::$(xcodebuild -version | tr '\n' ' ') at $(xcode-select -p)"
-          echo "::notice title=Java::$(java -version 2>&1 | head -1) JAVA_HOME_17=${JAVA_HOME_17_arm64:-${JAVA_HOME_17_X64:-none}} JAVA_HOME_21=${JAVA_HOME_21_arm64:-${JAVA_HOME_21_X64:-none}}"
-          echo "::notice title=Tools::brew $(brew --version | head -1) xcodegen $(command -v xcodegen || echo missing)"
-          echo "::notice title=iOS SDKs::$(xcodebuild -showsdks 2>/dev/null | grep -i iphoneos | tr -s ' ' | tr '\n' ' ')"
+          # Everything that goes into the app: not the IPA folder, docs or screenshots
+          hash=$(git ls-files -s -- . ':!ipa' ':!*.md' ':!screenshots' | shasum -a 256 | cut -c1-16)
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          built=$(sed -n 's/^source=//p' ipa/BUILD.txt 2>/dev/null || true)
+          if [ "$built" = "$hash" ] && [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "::notice title=IPA up to date::ios/ipa was built from these sources ($hash)"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+          mkdir -p ../logs
+
+      - name: Xcode
+        if: steps.source.outputs.build == 'true'
+        run: |
+          # Kotlin 2.2 is made for Xcode 16
+          if [ -d /Applications/Xcode_16.4.app ]; then sudo xcode-select -s /Applications/Xcode_16.4.app; fi
+          echo "::notice title=Xcode::$(xcodebuild -version | tr '\n' ' ')"
+
+      - uses: actions/setup-java@v5
+        if: steps.source.outputs.build == 'true'
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v5
+        if: steps.source.outputs.build == 'true'
+
+      - name: Cache Kotlin/Native
+        if: steps.source.outputs.build == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ios/build.gradle.kts') }}
+
+      - name: Tests
+        if: steps.source.outputs.build == 'true'
+        run: ./gradlew :shared:jvmTest 2>&1 | tee ../logs/tests.log
+
+      - name: Kotlin framework
+        if: steps.source.outputs.build == 'true'
+        run: ./gradlew :shared:linkReleaseFrameworkIosArm64 2>&1 | tee ../logs/framework.log
+
+      - name: Xcode project
+        if: steps.source.outputs.build == 'true'
+        run: |
+          brew install xcodegen 2>&1 | tail -3
+          cd iosApp && xcodegen generate 2>&1 | tee ../../logs/xcodegen.log
+
+      - name: Build the app
+        if: steps.source.outputs.build == 'true'
+        run: |
+          set +e
+          xcodebuild -project iosApp/Pongbot.xcodeproj -scheme Pongbot -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/xcode \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > ../logs/xcodebuild.log 2>&1
+          status=$?
+          set -e
+          grep -E "error:|warning: |\*\* BUILD" ../logs/xcodebuild.log | tail -60 || true
+          exit $status
+
+      - name: Package the IPA
+        if: steps.source.outputs.build == 'true'
+        run: |
+          app=build/xcode/Build/Products/Release-iphoneos/Pongbot.app
+          test -d "$app"
+          version=$(sed -n 's/.*MARKETING_VERSION: "\(.*\)".*/\1/p' iosApp/project.yml | head -1)
+          build=$(sed -n 's/.*CURRENT_PROJECT_VERSION: "\(.*\)".*/\1/p' iosApp/project.yml | head -1)
+          rm -rf build/ipa && mkdir -p build/ipa/Payload
+          cp -R "$app" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../pongbot.ipa Payload)
+          git rm -q --ignore-unmatch 'ipa/*.ipa'
+          mkdir -p ipa
+          cp build/pongbot.ipa "ipa/pongbot-$version-unsigned.ipa"
+          {
+            echo "source=${{ steps.source.outputs.hash }}"
+            echo "version=$version ($build)"
+            echo "commit=$GITHUB_SHA"
+            echo "xcode=$(xcodebuild -version | head -1)"
+            echo "built=$(date -u +%Y-%m-%dT%H:%MZ)"
+          } > ipa/BUILD.txt
+          ls -la ipa
+          echo "::notice title=IPA::pongbot-$version-unsigned.ipa, $(du -h build/pongbot.ipa | cut -f1)"
+
+      - name: Commit the IPA
+        if: steps.source.outputs.build == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A ipa
+          if git diff --cached --quiet; then echo "Nothing new to commit"; exit 0; fi
+          git commit -q -m "iOS: unsigned IPA built from ${GITHUB_SHA::7}"
+          for attempt in 1 2 3; do
+            if git push -q origin "HEAD:refs/heads/$GITHUB_REF_NAME"; then exit 0; fi
+            git pull -q --rebase origin "$GITHUB_REF_NAME" || exit 1
+          done
+          exit 1
+
+      - name: Report errors
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, os, re
+          def esc(text):
+              return text.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          wanted = re.compile(r"^e: |error|What went wrong|FAILED|Undefined symbol|ld: |exception", re.I)
+          for log in sorted(glob.glob('../logs/*.log'), key=os.path.getmtime, reverse=True):
+              lines = [l[:400] for l in open(log, errors='replace').read().splitlines()]
+              name = os.path.basename(log)
+              hits = [l for l in lines if wanted.search(l)][:80]
+              if hits:
+                  print(f"::error title={name}: errors::" + esc('\n'.join(hits)))
+              print(f"::error title={name}: last lines::" + esc('\n'.join(lines[-120:])))
+          PY
