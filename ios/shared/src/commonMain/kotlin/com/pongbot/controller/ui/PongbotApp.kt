@@ -95,7 +95,7 @@ interface PlatformServices {
 
 /** The app, wired to its view model and to the phone (screen on, Settings). */
 @Composable
-fun PongbotRoute(viewModel: PongbotViewModel, platform: PlatformServices) {
+fun PongbotRoute(viewModel: PongbotViewModel, platform: PlatformServices, openConnectionSheet: Boolean = false) {
     val state by viewModel.state.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -114,6 +114,7 @@ fun PongbotRoute(viewModel: PongbotViewModel, platform: PlatformServices) {
         actions = viewModel,
         snackbarHostState = snackbar,
         onOpenSettings = platform::openSettings,
+        initialSheetOpen = openConnectionSheet,
     )
 }
 

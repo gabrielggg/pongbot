@@ -118,12 +118,56 @@ jobs:
           ls -la ipa
           echo "::notice title=IPA::pongbot-$version-unsigned.ipa, $(du -h build/pongbot.ipa | cut -f1)"
 
+      - name: Launch it in the simulator
+        if: steps.source.outputs.build == 'true'
+        run: |
+          # The same app built for the simulator must start and keep running: plain, with the demo robot connected,
+          # and with the connection sheet open (CoreBluetooth started). Screenshots go to ios/screenshots.
+          set +e
+          xcodebuild -project iosApp/Pongbot.xcodeproj -scheme Pongbot -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode-sim \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build > ../logs/simulator-build.log 2>&1
+          status=$?
+          set -e
+          grep -E "error:|\*\* BUILD" ../logs/simulator-build.log | tail -30 || true
+          [ "$status" -eq 0 ] || exit "$status"
+          app=build/xcode-sim/Build/Products/Debug-iphonesimulator/Pongbot.app
+          device=$(xcrun simctl list devices available --json | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          print(next(d['udid'] for runtime, list_ in sorted(devices.items(), reverse=True) if 'iOS' in runtime
+                     for d in list_ if d['name'].startswith('iPhone')))")
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b > /dev/null
+          xcrun simctl status_bar "$device" override --time "9:41" --batteryState charged --batteryLevel 100 || true
+          xcrun simctl install "$device" "$app"
+          echo "::notice title=Simulator::$(xcrun simctl list devices | grep "$device" | xargs)"
+          launch() {
+            name=$1
+            shift
+            xcrun simctl terminate "$device" com.pongbot.controller 2> /dev/null || true
+            xcrun simctl launch "$device" com.pongbot.controller "$@"
+            sleep 20
+            if ! pgrep -f "Pongbot.app/Pongbot" > /dev/null; then
+              echo "::error title=Simulator::Pongbot quit by itself after launching ($name)"
+              for report in ~/Library/Logs/DiagnosticReports/Pongbot*; do
+                [ -f "$report" ] && head -c 30000 "$report" > ../logs/crash.log
+              done
+              exit 1
+            fi
+            xcrun simctl io "$device" screenshot "screenshots/simulator-$name.png"
+          }
+          launch start
+          launch demo -demo
+          launch connect -connect
+          xcrun simctl shutdown "$device" || true
+
       - name: Commit the IPA
         if: steps.source.outputs.build == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A ipa
+          git add -A ipa screenshots
           if git diff --cached --quiet; then echo "Nothing new to commit"; exit 0; fi
           git commit -q -m "iOS: unsigned IPA built from ${GITHUB_SHA::7}"
           for attempt in 1 2 3; do
