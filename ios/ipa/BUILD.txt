@@ -1,0 +1,5 @@
+source=8883ddd7d097bc59
+version=2.8 (19)
+commit=1b0033395d7c9bceb0585fd3d6402dc28174b3d8
+xcode=Xcode 16.4
+built=2026-12-21T19:45Z
